@@ -1,0 +1,288 @@
+import type { PriorityType, StageType } from '../types/cockpit';
+
+const VALID_STAGES = new Set<StageType>([
+  'idea',
+  'spec',
+  'mvp',
+  'beta',
+  'live',
+  'paused',
+  'untracked',
+]);
+
+const VALID_PRIORITIES = new Set<PriorityType>(['P0', 'P1', 'P2']);
+
+export interface ParsedSpecMeta {
+  title?: string;
+  stage: StageType;
+  priority: PriorityType;
+  targetWindow: string;
+  tools: string[];
+  infra: string[];
+  deployUrl: string;
+  nextAction: string;
+}
+
+/**
+ * GitHub Contents API Base64 응답을 UTF-8 한글 깨짐 없이 디코딩합니다.
+ */
+export function decodeBase64Utf8(base64: string): string {
+  const cleaned = base64.replace(/\s+/g, '');
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+function stripInlineComment(raw: string): string {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+    } else if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+    } else if (ch === '#' && !inSingle && !inDouble) {
+      return raw.slice(0, i).trim();
+    }
+  }
+  return raw.trim();
+}
+
+function unquote(val: string): string {
+  const trimmed = val.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function parseInlineArray(raw: string): string[] {
+  const inner = raw.trim().slice(1, -1).trim();
+  if (!inner) return [];
+  const items: string[] = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      current += ch;
+    } else if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      current += ch;
+    } else if (ch === ',' && !inSingle && !inDouble) {
+      const cleaned = unquote(current);
+      if (cleaned) items.push(cleaned);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  const last = unquote(current);
+  if (last) items.push(last);
+  return items;
+}
+
+/**
+ * SPEC.md 상단 YAML Frontmatter를 안전하게 파싱합니다.
+ * 누락되거나 파싱에 실패해도 앱이 멈추지 않고 Fallback(untracked / P2 / Backlog)을 반환합니다.
+ */
+export function parseSpecFrontmatter(markdown?: string): {
+  meta: ParsedSpecMeta;
+  body: string;
+} {
+  const fallback: ParsedSpecMeta = {
+    stage: 'untracked',
+    priority: 'P2',
+    targetWindow: 'Backlog',
+    tools: [],
+    infra: [],
+    deployUrl: '',
+    nextAction: '',
+  };
+
+  if (!markdown) {
+    return { meta: fallback, body: '' };
+  }
+
+  const normalized = markdown.replace(/\r\n/g, '\n');
+  const match = normalized.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+  if (!match) {
+    return { meta: fallback, body: normalized };
+  }
+
+  const yamlBlock = match[1];
+  const body = normalized.slice(match[0].length);
+  const record: Record<string, string | string[]> = {};
+
+  const lines = yamlBlock.split('\n');
+  let activeListKey: string | null = null;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    if (activeListKey && trimmed.startsWith('- ')) {
+      const itemVal = unquote(stripInlineComment(trimmed.slice(2)));
+      if (itemVal) {
+        const existing = record[activeListKey];
+        if (Array.isArray(existing)) {
+          existing.push(itemVal);
+        } else {
+          record[activeListKey] = [itemVal];
+        }
+      }
+      continue;
+    }
+
+    activeListKey = null;
+    const colonIdx = rawLine.indexOf(':');
+    if (colonIdx === -1) continue;
+
+    const key = rawLine.slice(0, colonIdx).trim();
+    const rawVal = stripInlineComment(rawLine.slice(colonIdx + 1));
+
+    if (!key) continue;
+
+    if (rawVal === '') {
+      record[key] = [];
+      activeListKey = key;
+    } else if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
+      record[key] = parseInlineArray(rawVal);
+    } else {
+      record[key] = unquote(rawVal);
+    }
+  }
+
+  const rawStage = typeof record.stage === 'string' ? record.stage.toLowerCase() : '';
+  const stage: StageType = VALID_STAGES.has(rawStage as StageType)
+    ? (rawStage as StageType)
+    : 'untracked';
+
+  const rawPriority = typeof record.priority === 'string' ? record.priority.toUpperCase() : '';
+  const priority: PriorityType = VALID_PRIORITIES.has(rawPriority as PriorityType)
+    ? (rawPriority as PriorityType)
+    : 'P2';
+
+  const targetWindow =
+    typeof record.target_window === 'string' && record.target_window.trim()
+      ? record.target_window.trim()
+      : 'Backlog';
+
+  const toStringArray = (val: string | string[] | undefined): string[] => {
+    if (Array.isArray(val)) return val.filter(Boolean);
+    if (typeof val === 'string' && val.trim()) return [val.trim()];
+    return [];
+  };
+
+  return {
+    meta: {
+      title: typeof record.title === 'string' && record.title.trim() ? record.title.trim() : undefined,
+      stage,
+      priority,
+      targetWindow,
+      tools: toStringArray(record.tools),
+      infra: toStringArray(record.infra),
+      deployUrl: typeof record.deploy_url === 'string' ? record.deploy_url.trim() : '',
+      nextAction: typeof record.next_action === 'string' ? record.next_action.trim() : '',
+    },
+    body,
+  };
+}
+
+const STACK_RULES: Array<{ match: (pkg: string) => boolean; tag: string }> = [
+  { match: (p) => p === 'next', tag: 'Next.js' },
+  { match: (p) => p === 'react' || p === 'react-dom', tag: 'React' },
+  { match: (p) => p === 'vue', tag: 'Vue' },
+  { match: (p) => p === 'nuxt', tag: 'Nuxt' },
+  { match: (p) => p === 'svelte', tag: 'Svelte' },
+  { match: (p) => p === 'astro', tag: 'Astro' },
+  { match: (p) => p === 'typescript', tag: 'TypeScript' },
+  { match: (p) => p === 'vite', tag: 'Vite' },
+  { match: (p) => p === 'tailwindcss' || p === '@tailwindcss/vite', tag: 'Tailwind' },
+  { match: (p) => p.startsWith('@tiptap/'), tag: 'Tiptap' },
+  { match: (p) => p === 'wrangler' || p.startsWith('@cloudflare/'), tag: 'Cloudflare' },
+  { match: (p) => p === 'hono', tag: 'Hono' },
+  { match: (p) => p === 'express', tag: 'Express' },
+  { match: (p) => p === 'fastify', tag: 'Fastify' },
+  { match: (p) => p === 'prisma' || p === '@prisma/client', tag: 'Prisma' },
+  { match: (p) => p === 'drizzle-orm', tag: 'Drizzle' },
+  { match: (p) => p.startsWith('@supabase/'), tag: 'Supabase' },
+  { match: (p) => p === 'firebase' || p.startsWith('firebase-'), tag: 'Firebase' },
+  { match: (p) => p === 'electron', tag: 'Electron' },
+  { match: (p) => p.startsWith('@tauri-apps/'), tag: 'Tauri' },
+  { match: (p) => p === 'zustand', tag: 'Zustand' },
+  { match: (p) => p.startsWith('@tanstack/'), tag: 'TanStack' },
+  { match: (p) => p === 'three', tag: 'Three.js' },
+  { match: (p) => p === 'vitest', tag: 'Vitest' },
+  { match: (p) => p === 'playwright' || p === '@playwright/test', tag: 'Playwright' },
+];
+
+/**
+ * package.json의 dependencies / devDependencies에서 표준 기술 스택 태그를 자동 추출합니다.
+ */
+export function extractStackFromPackageJson(jsonText?: string): string[] {
+  if (!jsonText) return [];
+  try {
+    const parsed = JSON.parse(jsonText) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const pkgNames = [
+      ...Object.keys(parsed.dependencies ?? {}),
+      ...Object.keys(parsed.devDependencies ?? {}),
+    ];
+    const tags = new Set<string>();
+    for (const rule of STACK_RULES) {
+      if (pkgNames.some((pkg) => rule.match(pkg))) {
+        tags.add(rule.tag);
+      }
+    }
+    return Array.from(tags);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * ISO 타임스탬프를 한국어 상대 시각으로 포맷하고 30일 이상 미갱신 여부를 반환합니다.
+ */
+export function formatRelativeTime(isoDate?: string | null): {
+  label: string;
+  isStale: boolean;
+} {
+  if (!isoDate) return { label: '-', isStale: true };
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return { label: '-', isStale: true };
+
+  const diffMs = Date.now() - date.getTime();
+  const diffSec = Math.max(0, Math.floor(diffMs / 1000));
+  const diffMin = Math.floor(diffSec / 60);
+  const diffHour = Math.floor(diffMin / 60);
+  const diffDay = Math.floor(diffHour / 24);
+
+  if (diffSec < 60) return { label: '방금 전', isStale: false };
+  if (diffMin < 60) return { label: `${diffMin}분 전`, isStale: false };
+  if (diffHour < 24) return { label: `${diffHour}시간 전`, isStale: false };
+  if (diffDay < 30) return { label: `${diffDay}일 전`, isStale: false };
+  if (diffDay < 365) return { label: `${Math.floor(diffDay / 30)}개월 전`, isStale: true };
+  return { label: `${Math.floor(diffDay / 365)}년 전`, isStale: true };
+}
+
+export function formatSyncClock(isoDate?: string | null): string | null {
+  if (!isoDate) return null;
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return null;
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}

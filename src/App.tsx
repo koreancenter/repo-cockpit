@@ -1,0 +1,527 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CalendarRange,
+  FolderGit2,
+  KeyRound,
+  LayoutGrid,
+  RefreshCw,
+  Search,
+  Settings,
+  Table2,
+  X,
+} from 'lucide-react';
+import { DocumentReaderDrawer } from './components/DocumentReaderDrawer';
+import { MasterTableView } from './components/MasterTableView';
+import { SettingsModal } from './components/SettingsModal';
+import { StageBoardView } from './components/StageBoardView';
+import { TimelineView } from './components/TimelineView';
+import {
+  clearAllCachedData,
+  getAllCachedRepos,
+  getCachedSyncMeta,
+  saveCachedRepos,
+  saveCachedSyncMeta,
+  upsertCachedRepo,
+} from './lib/db';
+import {
+  syncSelectedRepos,
+  syncSingleRepo,
+  type RateLimitInfo,
+} from './lib/github';
+import { formatSyncClock } from './lib/parsers';
+import {
+  clearStoredSettings,
+  loadSettings,
+  loadUiPrefs,
+  saveSettings,
+  saveUiPrefs,
+} from './lib/storage';
+import {
+  PRIORITY_ORDER,
+  type CockpitSettings,
+  type PriorityType,
+  type RepoMeta,
+  type SortKey,
+  type StageType,
+  type SyncStatus,
+  type ViewMode,
+} from './types/cockpit';
+
+const VIEW_TABS: { id: ViewMode; label: string; icon: typeof Table2 }[] = [
+  { id: 'table', label: '테이블', icon: Table2 },
+  { id: 'board', label: '단계 보드', icon: LayoutGrid },
+  { id: 'timeline', label: '타임라인', icon: CalendarRange },
+];
+
+export default function App() {
+  const initialPrefs = useMemo(() => loadUiPrefs(), []);
+
+  const [settings, setSettings] = useState<CockpitSettings>(() => loadSettings());
+  const [repos, setRepos] = useState<RepoMeta[]>([]);
+  const [cacheLoaded, setCacheLoaded] = useState(false);
+
+  const [viewMode, setViewMode] = useState<ViewMode>(initialPrefs.viewMode);
+  const [stageFilter, setStageFilter] = useState<StageType | 'all'>(initialPrefs.stageFilter);
+  const [priorityFilter, setPriorityFilter] = useState<PriorityType | 'all'>(
+    initialPrefs.priorityFilter,
+  );
+  const [stackFilter, setStackFilter] = useState<string>(initialPrefs.stackFilter);
+  const [sortBy, setSortBy] = useState<SortKey>(initialPrefs.sortBy);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedRepoFullName, setSelectedRepoFullName] = useState<string | null>(null);
+  const [refreshingRepo, setRefreshingRepo] = useState<string | null>(null);
+
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>({
+    isSyncing: false,
+    lastSyncedAt: null,
+    rateLimitRemaining: null,
+    rateLimitTotal: null,
+    error: null,
+  });
+
+  // 앱 실행 시 네트워크를 기다리지 않고 IndexedDB 캐시 즉시 로드
+  useEffect(() => {
+    let active = true;
+    Promise.all([getAllCachedRepos(), getCachedSyncMeta()])
+      .then(([cachedRepos, cachedMeta]) => {
+        if (!active) return;
+        setRepos(cachedRepos);
+        setSyncStatus((prev) => ({
+          ...prev,
+          lastSyncedAt: cachedMeta.lastSyncedAt,
+          rateLimitRemaining: cachedMeta.rateLimitRemaining,
+          rateLimitTotal: cachedMeta.rateLimitTotal,
+        }));
+      })
+      .catch(() => {
+        // IndexedDB 접근 불가 환경에서도 빈 상태로 정상 동작
+      })
+      .finally(() => {
+        if (active) setCacheLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // UI 필터/뷰 상태 LocalStorage 영속화
+  useEffect(() => {
+    saveUiPrefs({
+      viewMode,
+      stageFilter,
+      priorityFilter,
+      stackFilter,
+      sortBy,
+    });
+  }, [viewMode, stageFilter, priorityFilter, stackFilter, sortBy]);
+
+  const runFullSync = useCallback(
+    async (
+      targetSettings: CockpitSettings,
+      initialRateLimit?: RateLimitInfo,
+    ) => {
+      if (!targetSettings.pat.trim() || targetSettings.selectedRepos.length === 0) {
+        return;
+      }
+
+      setSyncStatus((prev) => ({
+        ...prev,
+        isSyncing: true,
+        error: null,
+      }));
+
+      try {
+        const existingMap = new Map(repos.map((r) => [r.fullName, r]));
+        const { repos: synced, errors, rateLimit } = await syncSelectedRepos(
+          targetSettings.pat,
+          targetSettings.selectedRepos,
+          existingMap,
+        );
+
+        const nowIso = new Date().toISOString();
+        const remaining =
+          rateLimit.remaining ?? initialRateLimit?.remaining ?? syncStatus.rateLimitRemaining;
+        const total = rateLimit.total ?? initialRateLimit?.total ?? syncStatus.rateLimitTotal;
+
+        await Promise.all([
+          saveCachedRepos(synced),
+          saveCachedSyncMeta({
+            lastSyncedAt: nowIso,
+            rateLimitRemaining: remaining,
+            rateLimitTotal: total,
+          }),
+        ]);
+
+        setRepos(synced);
+        setSyncStatus({
+          isSyncing: false,
+          lastSyncedAt: nowIso,
+          rateLimitRemaining: remaining,
+          rateLimitTotal: total,
+          error: errors.length > 0 ? errors.join(' / ') : null,
+        });
+      } catch (err) {
+        setSyncStatus((prev) => ({
+          ...prev,
+          isSyncing: false,
+          error: err instanceof Error ? err.message : '동기화에 실패했습니다.',
+        }));
+      }
+    },
+    [repos, syncStatus.rateLimitRemaining, syncStatus.rateLimitTotal],
+  );
+
+  const handleSaveAndSync = useCallback(
+    async (nextSettings: CockpitSettings, rateLimit?: RateLimitInfo) => {
+      saveSettings(nextSettings);
+      setSettings(nextSettings);
+      await runFullSync(nextSettings, rateLimit);
+    },
+    [runFullSync],
+  );
+
+  const handleRefreshSingleRepo = useCallback(
+    async (repo: RepoMeta) => {
+      if (!settings.pat.trim()) {
+        setSettingsOpen(true);
+        return;
+      }
+      setRefreshingRepo(repo.fullName);
+      setSyncStatus((prev) => ({ ...prev, error: null }));
+      try {
+        const { repo: updated, rateLimit } = await syncSingleRepo(
+          settings.pat,
+          repo.fullName,
+          repo,
+        );
+        await upsertCachedRepo(updated);
+        const nowIso = new Date().toISOString();
+        const remaining = rateLimit.remaining ?? syncStatus.rateLimitRemaining;
+        const total = rateLimit.total ?? syncStatus.rateLimitTotal;
+
+        await saveCachedSyncMeta({
+          lastSyncedAt: nowIso,
+          rateLimitRemaining: remaining,
+          rateLimitTotal: total,
+        });
+
+        setRepos((prev) =>
+          prev.map((item) => (item.fullName === updated.fullName ? updated : item)),
+        );
+        setSyncStatus((prev) => ({
+          ...prev,
+          lastSyncedAt: nowIso,
+          rateLimitRemaining: remaining,
+          rateLimitTotal: total,
+        }));
+      } catch (err) {
+        setSyncStatus((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : `${repo.title} 새로고침 실패`,
+        }));
+      } finally {
+        setRefreshingRepo(null);
+      }
+    },
+    [settings.pat, syncStatus.rateLimitRemaining, syncStatus.rateLimitTotal],
+  );
+
+  const handleResetAll = useCallback(async () => {
+    clearStoredSettings();
+    await clearAllCachedData();
+    setSettings({ pat: '', selectedRepos: [] });
+    setRepos([]);
+    setSelectedRepoFullName(null);
+    setStageFilter('all');
+    setPriorityFilter('all');
+    setStackFilter('all');
+    setSearchQuery('');
+    setSyncStatus({
+      isSyncing: false,
+      lastSyncedAt: null,
+      rateLimitRemaining: null,
+      rateLimitTotal: null,
+      error: null,
+    });
+  }, []);
+
+  const allStacks = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of repos) {
+      for (const s of r.stack) set.add(s);
+      for (const i of r.infra) set.add(i);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [repos]);
+
+  const filteredRepos = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = repos.filter((repo) => {
+      if (viewMode === 'table') {
+        if (stageFilter !== 'all' && repo.stage !== stageFilter) return false;
+        if (priorityFilter !== 'all' && repo.priority !== priorityFilter) return false;
+        if (
+          stackFilter !== 'all' &&
+          !repo.stack.includes(stackFilter) &&
+          !repo.infra.includes(stackFilter)
+        ) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      const haystack = [
+        repo.title,
+        repo.fullName,
+        repo.description,
+        repo.nextAction,
+        repo.lastCommitMessage,
+        repo.targetWindow,
+        ...repo.stack,
+        ...repo.infra,
+        ...repo.tools,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+
+    const sorted = [...list];
+    sorted.sort((a, b) => {
+      if (sortBy === 'priority') {
+        const diff = PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority];
+        if (diff !== 0) return diff;
+        return new Date(b.pushedAt).getTime() - new Date(a.pushedAt).getTime();
+      }
+      if (sortBy === 'pushedAt') {
+        return new Date(b.pushedAt).getTime() - new Date(a.pushedAt).getTime();
+      }
+      return a.title.localeCompare(b.title, 'ko');
+    });
+    return sorted;
+  }, [repos, viewMode, stageFilter, priorityFilter, stackFilter, searchQuery, sortBy]);
+
+  const selectedRepo = useMemo(
+    () => repos.find((r) => r.fullName === selectedRepoFullName) ?? null,
+    [repos, selectedRepoFullName],
+  );
+
+  const canSync = Boolean(settings.pat.trim()) && settings.selectedRepos.length > 0;
+  const syncClock = formatSyncClock(syncStatus.lastSyncedAt);
+
+  return (
+    <div className="flex h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--text-main)]">
+      {/* 상단 헤더 바 (48px 고정) */}
+      <header className="no-print flex h-12 shrink-0 items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4">
+        <div className="flex items-center gap-5">
+          <div className="flex items-center gap-2">
+            <FolderGit2 className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.75} />
+            <span className="text-sm font-semibold tracking-tight text-[var(--text-main)]">
+              Repo Cockpit
+            </span>
+          </div>
+
+          <nav
+            aria-label="뷰 전환"
+            className="flex h-8 items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5"
+          >
+            {VIEW_TABS.map(({ id, label, icon: Icon }) => {
+              const active = viewMode === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setViewMode(id)}
+                  className={`flex h-7 items-center gap-1.5 rounded px-2.5 text-xs transition-colors duration-150 ${
+                    active
+                      ? 'bg-[var(--bg-active)] font-medium text-[var(--text-main)]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {/* 빠른 검색 */}
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-tertiary)]"
+              strokeWidth={1.75}
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="저장소, 스택, 작업 검색"
+              className="h-8 w-56 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-3 text-xs text-[var(--text-main)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--border-luminous)] focus:outline-none"
+            />
+          </div>
+
+          {/* 동기화 및 API 한도 상태 */}
+          <div className="tnum hidden items-center gap-2 px-1 text-[11.5px] text-[var(--text-muted)] md:flex">
+            <span>
+              {syncStatus.isSyncing
+                ? '동기화 중...'
+                : syncClock
+                  ? `동기화 ${syncClock}`
+                  : canSync
+                    ? '동기화 대기'
+                    : '미연결'}
+            </span>
+            {syncStatus.rateLimitRemaining !== null && (
+              <>
+                <span className="text-[var(--text-tertiary)]">·</span>
+                <span>
+                  API {syncStatus.rateLimitRemaining}/{syncStatus.rateLimitTotal}
+                </span>
+              </>
+            )}
+          </div>
+
+          {/* 동기화 버튼 */}
+          <button
+            type="button"
+            disabled={!canSync || syncStatus.isSyncing}
+            onClick={() => void runFullSync(settings)}
+            className="flex h-8 items-center gap-1.5 rounded-md bg-[var(--btn-primary-bg)] px-3 text-xs font-medium text-[var(--btn-primary-fg)] transition-opacity duration-150 hover:opacity-90 disabled:opacity-40"
+            title={
+              canSync ? '선택된 저장소 전체 동기화' : 'GitHub 토큰 연결 후 활성화됩니다'
+            }
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${syncStatus.isSyncing ? 'animate-spin' : ''}`}
+              strokeWidth={1.75}
+            />
+            <span>동기화</span>
+          </button>
+
+          {/* 설정 버튼 */}
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="설정 열기"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)]"
+          >
+            <Settings className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        </div>
+      </header>
+
+      {/* 동기화 오류 배너 */}
+      {syncStatus.error && (
+        <div className="no-print flex items-center justify-between border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2">
+          <div className="rc-jewel-rose rc-jewel-inlay pl-3 text-xs text-[var(--text-main)]">
+            {syncStatus.error}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSyncStatus((prev) => ({ ...prev, error: null }))}
+            aria-label="오류 메시지 닫기"
+            className="text-[var(--text-tertiary)] hover:text-[var(--text-main)]"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+          </button>
+        </div>
+      )}
+
+      {/* 메인 캔버스 */}
+      {cacheLoaded && repos.length === 0 ? (
+        <main className="no-print flex flex-1 items-center justify-center p-6">
+          <section className="w-full max-w-md border-t border-[var(--border-hairline)] pt-6">
+            <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <span className="rc-jewel-sapphire rc-jewel-dot" />
+              <span>로컬 전용 읽기 모드</span>
+            </div>
+
+            <h1 className="mt-2.5 text-lg font-semibold tracking-tight text-[var(--text-main)]">
+              추적할 GitHub 저장소를 연결하세요
+            </h1>
+
+            <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+              읽기 전용 Fine-grained PAT를 브라우저 로컬에만 저장하고, 선택한 저장소의
+              <span className="font-mono-code mx-1 text-[var(--text-main)]">package.json</span>과
+              <span className="font-mono-code mx-1 text-[var(--text-main)]">SPEC.md</span>
+              문서를 한 화면에 불러옵니다.
+            </p>
+
+            <div className="mt-6 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="flex h-9 items-center gap-2 rounded-md bg-[var(--btn-primary-bg)] px-4 text-xs font-medium text-[var(--btn-primary-fg)] transition-opacity duration-150 hover:opacity-90"
+              >
+                <KeyRound className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>GitHub 연결 설정</span>
+              </button>
+              <span className="text-[11.5px] text-[var(--text-tertiary)]">
+                토큰은 외부 서버로 전송되지 않습니다
+              </span>
+            </div>
+          </section>
+        </main>
+      ) : (
+        <main className="no-print flex flex-1 flex-col overflow-hidden">
+          {viewMode === 'table' && (
+            <MasterTableView
+              repos={filteredRepos}
+              allStacks={allStacks}
+              selectedRepoFullName={selectedRepoFullName}
+              refreshingRepo={refreshingRepo}
+              stageFilter={stageFilter}
+              priorityFilter={priorityFilter}
+              stackFilter={stackFilter}
+              sortBy={sortBy}
+              onStageFilterChange={setStageFilter}
+              onPriorityFilterChange={setPriorityFilter}
+              onStackFilterChange={setStackFilter}
+              onSortChange={setSortBy}
+              onSelectRepo={(repo) => setSelectedRepoFullName(repo.fullName)}
+              onRefreshRepo={(repo) => void handleRefreshSingleRepo(repo)}
+            />
+          )}
+
+          {viewMode === 'board' && (
+            <StageBoardView
+              repos={filteredRepos}
+              selectedRepoFullName={selectedRepoFullName}
+              onSelectRepo={(repo) => setSelectedRepoFullName(repo.fullName)}
+            />
+          )}
+
+          {viewMode === 'timeline' && (
+            <TimelineView
+              repos={filteredRepos}
+              selectedRepoFullName={selectedRepoFullName}
+              onSelectRepo={(repo) => setSelectedRepoFullName(repo.fullName)}
+            />
+          )}
+        </main>
+      )}
+
+      {/* 설정 모달 */}
+      {settingsOpen && (
+        <SettingsModal
+          open={settingsOpen}
+          settings={settings}
+          onClose={() => setSettingsOpen(false)}
+          onSaveAndSync={handleSaveAndSync}
+          onResetAll={handleResetAll}
+        />
+      )}
+
+      {/* 우측 슬라이드 통합 문서 리더 */}
+      <DocumentReaderDrawer
+        repo={selectedRepo}
+        isRefreshing={Boolean(selectedRepo && refreshingRepo === selectedRepo.fullName)}
+        onClose={() => setSelectedRepoFullName(null)}
+        onRefreshRepo={(repo) => void handleRefreshSingleRepo(repo)}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,320 @@
+@import "tailwindcss";
+
+:root {
+  /* Surface & Border (Cool Obsidian) */
+  --bg-canvas: #0A0C10;
+  --bg-surface: #0E1017;
+  --bg-reader: #12151E;
+  --bg-elevated: #151822;
+  --bg-hover: rgba(255, 255, 255, 0.05);
+  --bg-active: rgba(255, 255, 255, 0.10);
+
+  --border-hairline: rgba(255, 255, 255, 0.08);
+  --border-luminous: rgba(255, 255, 255, 0.16);
+
+  /* Typography */
+  --text-main: #F4F6FA;
+  --text-secondary: #C9D1E0;
+  --text-muted: #A1ABBF;
+  --text-tertiary: #7C879C;
+
+  /* Monochrome Primary CTA */
+  --btn-primary-bg: #F1F5F9;
+  --btn-primary-fg: #0F172A;
+  --accent-focus: #73B0FA;
+
+  /* Overlays Only */
+  --glass-popover-bg: linear-gradient(180deg, rgba(24, 28, 39, 0.94) 0%, rgba(12, 14, 21, 0.96) 100%);
+  --glass-modal-bg: linear-gradient(180deg, rgba(21, 24, 34, 0.95) 0%, rgba(14, 16, 23, 0.98) 100%);
+}
+
+html,
+body {
+  height: 100dvh;
+  margin: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-main);
+  font-family: 'Pretendard Variable', Pretendard, Inter, system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+  letter-spacing: -0.01em;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Pure Jewel Inlay Tokens */
+.rc-jewel-slate    { --jewel-ink: #94A3B8; --jewel-rgb: 148, 163, 184; }
+.rc-jewel-indigo   { --jewel-ink: #8B96F8; --jewel-rgb: 139, 150, 248; }
+.rc-jewel-sapphire { --jewel-ink: #73B0FA; --jewel-rgb: 115, 176, 250; }
+.rc-jewel-amethyst { --jewel-ink: #C596F8; --jewel-rgb: 197, 150, 248; }
+.rc-jewel-emerald  { --jewel-ink: #56D4A8; --jewel-rgb: 86, 212, 168; }
+.rc-jewel-amber    { --jewel-ink: #E3AB5B; --jewel-rgb: 227, 171, 91; }
+.rc-jewel-gold     { --jewel-ink: #E6C875; --jewel-rgb: 230, 200, 117; }
+.rc-jewel-rose     { --jewel-ink: #F28799; --jewel-rgb: 242, 135, 153; }
+.rc-jewel-tertiary { --jewel-ink: #7C879C; --jewel-rgb: 124, 135, 156; }
+
+.rc-jewel-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: var(--jewel-ink);
+  flex-shrink: 0;
+}
+
+.rc-jewel-dot-outline {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  border: 1px solid var(--jewel-ink);
+  background-color: transparent;
+  flex-shrink: 0;
+}
+
+.rc-jewel-label {
+  color: var(--jewel-ink);
+}
+
+.rc-jewel-inlay {
+  border-left: 2px solid var(--jewel-ink);
+}
+
+/* Layered Glass Restraint (Modals & Popovers Only) */
+.rc-glass-popover {
+  background: var(--glass-popover-bg);
+  backdrop-filter: blur(14px) saturate(140%);
+  border: 1px solid var(--border-hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.rc-glass-modal {
+  background: var(--glass-modal-bg);
+  backdrop-filter: blur(16px) saturate(140%);
+  border: 1px solid var(--border-hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+/* Focus Ring & Scrollbar */
+*:not(input):not(textarea):not(select):focus-visible {
+  outline: 2px solid var(--accent-focus);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Markdown Reader Typography */
+.rc-markdown {
+  max-width: 68ch;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.7;
+  word-break: keep-all;
+}
+
+.rc-markdown h1,
+.rc-markdown h2,
+.rc-markdown h3,
+.rc-markdown h4 {
+  color: var(--text-main);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-top: 1.75em;
+  margin-bottom: 0.65em;
+  line-height: 1.35;
+}
+
+.rc-markdown h1:first-child,
+.rc-markdown h2:first-child {
+  margin-top: 0;
+}
+
+.rc-markdown h1 {
+  font-size: 1.35rem;
+  padding-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.rc-markdown h2 {
+  font-size: 1.1rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.rc-markdown h3 {
+  font-size: 0.95rem;
+}
+
+.rc-markdown p {
+  margin-top: 0;
+  margin-bottom: 0.9em;
+}
+
+.rc-markdown ul,
+.rc-markdown ol {
+  margin-top: 0;
+  margin-bottom: 0.95em;
+  padding-left: 1.4rem;
+}
+
+.rc-markdown ul {
+  list-style-type: disc;
+}
+
+.rc-markdown ol {
+  list-style-type: decimal;
+}
+
+.rc-markdown li {
+  margin-bottom: 0.3em;
+}
+
+.rc-markdown strong {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.rc-markdown a {
+  color: var(--accent-focus);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rc-markdown code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+  color: var(--text-main);
+}
+
+.rc-markdown pre {
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  margin-bottom: 1.1em;
+}
+
+.rc-markdown pre code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.rc-markdown blockquote {
+  border-left: 2px solid var(--border-luminous);
+  padding-left: 0.9rem;
+  margin: 0 0 1em 0;
+  color: var(--text-muted);
+}
+
+.rc-markdown hr {
+  border: none;
+  border-top: 1px solid var(--border-hairline);
+  margin: 1.5rem 0;
+}
+
+.rc-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 1.1em;
+  font-size: 12.5px;
+}
+
+.rc-markdown th,
+.rc-markdown td {
+  border-bottom: 1px solid var(--border-hairline);
+  padding: 0.5rem 0.65rem;
+  text-align: left;
+}
+
+.rc-markdown th {
+  color: var(--text-main);
+  font-weight: 600;
+  background-color: var(--bg-surface);
+}
+
+/* Print-Safe Paper Lock */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm 12mm;
+  }
+  html, body {
+    background: #FFFFFF !important;
+    color: #1F2328 !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .rc-print-surface {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+    color: #1F2328 !important;
+    border: none !important;
+  }
+  .rc-markdown,
+  .rc-markdown h1,
+  .rc-markdown h2,
+  .rc-markdown h3,
+  .rc-markdown h4,
+  .rc-markdown strong,
+  .rc-markdown code,
+  .rc-markdown th,
+  .rc-markdown td {
+    color: #1F2328 !important;
+    border-color: #D0D7DE !important;
+  }
+  .rc-markdown pre,
+  .rc-markdown code,
+  .rc-markdown th {
+    background: #F6F8FA !important;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tr, .print-avoid-break {
+    break-inside: avoid;
+  }
+}
+
