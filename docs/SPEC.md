@@ -6,6 +6,7 @@ target_window: "2027-01"
 tools: ["VS Code", "Antigravity"]
 infra: ["Cloudflare Pages", "GitHub REST API"]
 deploy_url: "https://repo-cockpit.goguma.app"
+public: true
 next_action: "v1.1 실사용 고도화 (project.meta.json, 단축키, 설정 백업, IDE 링크)"
 ---
 
