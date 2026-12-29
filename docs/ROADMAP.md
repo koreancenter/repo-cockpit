@@ -77,7 +77,7 @@
 - [x] **로컬 IDE 바로 열기:** `vscode://`, `cursor://`, `windsurf://` 프로토콜 및 로컬 루트 경로 설정 지원
 - [x] **Lighthouse & SEO 최적화:** Performance/Accessibility/Best Practices/SEO 100점 달성 (`robots.txt`, `sitemap.xml`, `manifest.webmanifest`, JSON-LD, 코드 스플리팅, 보안 헤더)
 
-### Track B. 정보 밀도 · 문서 리더 · 다중 저장소 확장 (v1.2 · Zero-Backend 유지)
+### Track B. 정보 밀도 · 문서 리더 · 다중 저장소 확장 (v1.2 · Zero-Backend 유지) — 구현 완료 (실사용 검증 대기)
 - [ ] **다중 계정 / 조직 PAT 지원:** 개인 계정과 조직 저장소를 함께 추적할 수 있도록 토큰 프로필 여러 개 등록
 - [ ] **비-Node 저장소 스택 자동 감지:** `pyproject.toml`, `Cargo.toml`, `go.mod`, `Dockerfile`, `wrangler.toml` 등 자동 매핑
 - [ ] **경량 GitHub 상태 신호:** 최근 GitHub Actions CI 상태(주얼 도트) 및 열린 PR/이슈 수 표시

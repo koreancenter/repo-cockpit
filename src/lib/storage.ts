@@ -4,6 +4,7 @@ import type {
   PriorityType,
   SortKey,
   StageType,
+  TokenProfile,
   ViewMode,
 } from '../types/cockpit';
 
@@ -31,6 +32,8 @@ export interface SettingsBackupPayload {
 
 const DEFAULT_SETTINGS: CockpitSettings = {
   pat: '',
+  tokenProfiles: [],
+  repoTokenMap: {},
   selectedRepos: [],
   localRootPath: '',
   ideScheme: 'vscode',
@@ -56,6 +59,43 @@ function sanitizeCustomStackMap(input: unknown): Record<string, string> {
   return out;
 }
 
+function sanitizeTokenProfiles(input: unknown, legacyPat: string): TokenProfile[] {
+  const list: TokenProfile[] = [];
+  if (Array.isArray(input)) {
+    for (const item of input) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Partial<TokenProfile>;
+      if (typeof rec.id === 'string' && typeof rec.pat === 'string' && rec.pat.trim()) {
+        list.push({
+          id: rec.id,
+          label: typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : '토큰 프로필',
+          pat: rec.pat.trim(),
+          login: typeof rec.login === 'string' ? rec.login : undefined,
+        });
+      }
+    }
+  }
+  if (list.length === 0 && legacyPat.trim()) {
+    list.push({
+      id: 'default',
+      label: '기본 토큰',
+      pat: legacyPat.trim(),
+    });
+  }
+  return list;
+}
+
+function sanitizeRepoTokenMap(input: unknown): Record<string, string> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const out: Record<string, string> = {};
+  for (const [repo, profileId] of Object.entries(input as Record<string, unknown>)) {
+    if (typeof repo === 'string' && typeof profileId === 'string' && repo.trim() && profileId.trim()) {
+      out[repo.trim()] = profileId.trim();
+    }
+  }
+  return out;
+}
+
 export function loadSettings(): CockpitSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
@@ -65,8 +105,12 @@ export function loadSettings(): CockpitSettings {
       typeof parsed.ideScheme === 'string' && VALID_IDE_SCHEMES.has(parsed.ideScheme as IdeScheme)
         ? (parsed.ideScheme as IdeScheme)
         : 'vscode';
+    const legacyPat = typeof parsed.pat === 'string' ? parsed.pat : '';
+    const tokenProfiles = sanitizeTokenProfiles(parsed.tokenProfiles, legacyPat);
     return {
-      pat: typeof parsed.pat === 'string' ? parsed.pat : '',
+      pat: tokenProfiles[0]?.pat ?? legacyPat,
+      tokenProfiles,
+      repoTokenMap: sanitizeRepoTokenMap(parsed.repoTokenMap),
       selectedRepos: Array.isArray(parsed.selectedRepos)
         ? parsed.selectedRepos.filter((r): r is string => typeof r === 'string')
         : [],
@@ -77,6 +121,27 @@ export function loadSettings(): CockpitSettings {
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
+}
+
+export function resolvePatForRepo(
+  settings: CockpitSettings,
+  fullName: string,
+): { pat: string; profileId?: string } {
+  const profiles = settings.tokenProfiles ?? [];
+  const mappedId = settings.repoTokenMap?.[fullName];
+  if (mappedId) {
+    const found = profiles.find((p) => p.id === mappedId);
+    if (found?.pat) return { pat: found.pat, profileId: found.id };
+  }
+  if (profiles[0]?.pat) {
+    return { pat: profiles[0].pat, profileId: profiles[0].id };
+  }
+  return { pat: settings.pat };
+}
+
+export function hasAnyPat(settings: CockpitSettings): boolean {
+  if (settings.pat.trim()) return true;
+  return Boolean(settings.tokenProfiles?.some((p) => p.pat.trim()));
 }
 
 export function saveSettings(settings: CockpitSettings): void {

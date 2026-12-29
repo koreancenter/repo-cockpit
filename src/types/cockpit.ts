@@ -21,6 +21,16 @@ export interface CachedDoc {
   editUrl: string;       // GitHub 웹 편집 직링크
 }
 
+export type CiStatusType = 'success' | 'failure' | 'in_progress' | 'neutral' | 'none';
+
+export interface RepoSignals {
+  ciStatus: CiStatusType;
+  ciConclusion?: string;
+  ciRunUrl?: string;
+  openPrCount: number;
+  openIssueCount: number;
+}
+
 export interface RepoMeta {
   id: number;
   fullName: string;      // "owner/repo"
@@ -39,15 +49,19 @@ export interface RepoMeta {
   stage: StageType;
   priority: PriorityType;
   targetWindow: string;  // "2027-01" | "2027-Q1" | "Backlog"
-  stack: string[];       // package.json 기반 자동 추출 태그
+  stack: string[];       // package.json 및 비-Node 파일 기반 자동 추출 태그
   infra: string[];       // Frontmatter infra
   tools: string[];       // Frontmatter tools
   deployUrl: string;
   nextAction: string;
 
+  // 경량 GitHub 상태 신호 (v1.2)
+  signals?: RepoSignals;
+
   // 문서 및 캐시 제어
   docs: Partial<Record<DocKey, CachedDoc>>;
   metaSource?: 'project.meta.json' | 'SPEC.md' | 'fallback';
+  tokenProfileId?: string;
   etag?: string;
   syncedAt: string;
 }
@@ -62,12 +76,21 @@ export interface SyncStatus {
 
 export type IdeScheme = 'vscode' | 'cursor' | 'windsurf';
 
-export interface CockpitSettings {
+export interface TokenProfile {
+  id: string;
+  label: string;       // 예: "개인 계정", "koreancenter 조직"
   pat: string;
-  selectedRepos: string[]; // Allowlist ("owner/repo" 배열)
-  localRootPath?: string;  // 로컬 개발 루트 경로 (예: /home/user/Developer)
-  ideScheme?: IdeScheme;   // IDE URI 스킴 (기본: vscode)
-  customStackMap?: Record<string, string>; // package.json 의존성 -> 표시 태그 커스텀 매핑
+  login?: string;      // 확인된 GitHub 로그인명
+}
+
+export interface CockpitSettings {
+  pat: string;                              // 레거시/기본 토큰 (tokenProfiles[0]과 동기화)
+  tokenProfiles?: TokenProfile[];           // 다중 계정/조직 PAT 프로필 목록 (v1.2)
+  repoTokenMap?: Record<string, string>;    // fullName -> tokenProfile.id 매핑 (v1.2)
+  selectedRepos: string[];                  // Allowlist ("owner/repo" 배열)
+  localRootPath?: string;                   // 로컬 개발 루트 경로 (예: /home/user/Developer)
+  ideScheme?: IdeScheme;                    // IDE URI 스킴 (기본: vscode)
+  customStackMap?: Record<string, string>;  // package.json 의존성 -> 표시 태그 커스텀 매핑
 }
 
 export interface GitHubRepoSummary {
@@ -123,4 +146,15 @@ export const PRIORITY_META: Record<
   P0: { label: 'P0 집중', jewelClass: 'rc-jewel-rose' },
   P1: { label: 'P1 다음', jewelClass: 'rc-jewel-gold' },
   P2: { label: 'P2 대기', jewelClass: 'rc-jewel-slate' },
+};
+
+export const CI_STATUS_META: Record<
+  CiStatusType,
+  { label: string; jewelClass: string }
+> = {
+  success:     { label: 'CI 성공',   jewelClass: 'rc-jewel-emerald' },
+  failure:     { label: 'CI 실패',   jewelClass: 'rc-jewel-rose' },
+  in_progress: { label: 'CI 실행 중', jewelClass: 'rc-jewel-sapphire' },
+  neutral:     { label: 'CI 중립',   jewelClass: 'rc-jewel-slate' },
+  none:        { label: 'CI 없음',   jewelClass: 'rc-jewel-tertiary' },
 };

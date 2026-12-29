@@ -8,6 +8,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  Plus,
   Search,
   Trash2,
   Upload,
@@ -16,7 +17,12 @@ import {
 import { fetchUserRepos, type RateLimitInfo } from '../lib/github';
 import { formatRelativeTime } from '../lib/parsers';
 import { buildSettingsBackupJson, parseSettingsBackupJson } from '../lib/storage';
-import type { CockpitSettings, GitHubRepoSummary, IdeScheme } from '../types/cockpit';
+import type {
+  CockpitSettings,
+  GitHubRepoSummary,
+  IdeScheme,
+  TokenProfile,
+} from '../types/cockpit';
 
 interface SettingsModalProps {
   open: boolean;
@@ -26,6 +32,19 @@ interface SettingsModalProps {
   onResetAll: () => Promise<void>;
 }
 
+function buildInitialProfiles(settings: CockpitSettings): TokenProfile[] {
+  if (settings.tokenProfiles && settings.tokenProfiles.length > 0) {
+    return settings.tokenProfiles;
+  }
+  return [
+    {
+      id: 'default',
+      label: '기본 토큰',
+      pat: settings.pat || '',
+    },
+  ];
+}
+
 export function SettingsModal({
   open,
   settings,
@@ -33,7 +52,13 @@ export function SettingsModal({
   onSaveAndSync,
   onResetAll,
 }: SettingsModalProps) {
-  const [pat, setPat] = useState(settings.pat);
+  const [profiles, setProfiles] = useState<TokenProfile[]>(() => buildInitialProfiles(settings));
+  const [activeProfileId, setActiveProfileId] = useState<string>(
+    () => buildInitialProfiles(settings)[0]?.id ?? 'default',
+  );
+  const [repoTokenMap, setRepoTokenMap] = useState<Record<string, string>>(
+    () => settings.repoTokenMap ?? {},
+  );
   const [showPat, setShowPat] = useState(false);
   const [selectedRepos, setSelectedRepos] = useState<string[]>(settings.selectedRepos);
   const [localRootPath, setLocalRootPath] = useState(settings.localRootPath ?? '');
@@ -42,8 +67,7 @@ export function SettingsModal({
     settings.customStackMap ?? {},
   );
 
-  const [availableRepos, setAvailableRepos] = useState<GitHubRepoSummary[]>([]);
-  const [accountLogin, setAccountLogin] = useState<string | null>(null);
+  const [reposByProfile, setReposByProfile] = useState<Record<string, GitHubRepoSummary[]>>({});
   const [rateLimit, setRateLimit] = useState<RateLimitInfo | undefined>(undefined);
   const [repoFilter, setRepoFilter] = useState('');
   const [hideForks, setHideForks] = useState(true);
@@ -54,6 +78,14 @@ export function SettingsModal({
   const [notice, setNotice] = useState<string | null>(null);
 
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeProfile =
+    profiles.find((p) => p.id === activeProfileId) ?? profiles[0];
+
+  const availableRepos = useMemo(
+    () => (activeProfile ? (reposByProfile[activeProfile.id] ?? []) : []),
+    [activeProfile, reposByProfile],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -76,10 +108,44 @@ export function SettingsModal({
     });
   }, [availableRepos, repoFilter, hideForks]);
 
-  if (!open) return null;
+  if (!open || !activeProfile) return null;
+
+  const updateActiveProfile = (patch: Partial<TokenProfile>) => {
+    setProfiles((prev) =>
+      prev.map((p) => (p.id === activeProfile.id ? { ...p, ...patch } : p)),
+    );
+  };
+
+  const handleAddProfile = () => {
+    const nextId = `profile-${Date.now().toString(36)}`;
+    const nextProfile: TokenProfile = {
+      id: nextId,
+      label: `토큰 ${profiles.length + 1}`,
+      pat: '',
+    };
+    setProfiles((prev) => [...prev, nextProfile]);
+    setActiveProfileId(nextId);
+    setShowPat(false);
+    setError(null);
+    setNotice(null);
+  };
+
+  const handleRemoveActiveProfile = () => {
+    if (profiles.length <= 1) return;
+    const remaining = profiles.filter((p) => p.id !== activeProfile.id);
+    setProfiles(remaining);
+    setActiveProfileId(remaining[0].id);
+    setRepoTokenMap((prev) => {
+      const next: Record<string, string> = {};
+      for (const [repo, pid] of Object.entries(prev)) {
+        if (pid !== activeProfile.id) next[repo] = pid;
+      }
+      return next;
+    });
+  };
 
   const handleFetchRepos = async () => {
-    if (!pat.trim()) {
+    if (!activeProfile.pat.trim()) {
       setError('Fine-grained PAT를 먼저 입력하세요.');
       return;
     }
@@ -87,9 +153,9 @@ export function SettingsModal({
     setError(null);
     setNotice(null);
     try {
-      const result = await fetchUserRepos(pat.trim());
-      setAvailableRepos(result.repos);
-      setAccountLogin(result.login);
+      const result = await fetchUserRepos(activeProfile.pat.trim());
+      setReposByProfile((prev) => ({ ...prev, [activeProfile.id]: result.repos }));
+      updateActiveProfile({ login: result.login });
       setRateLimit(result.rateLimit);
     } catch (err) {
       setError(err instanceof Error ? err.message : '저장소 목록을 불러오지 못했습니다.');
@@ -99,11 +165,14 @@ export function SettingsModal({
   };
 
   const toggleRepo = (fullName: string) => {
-    setSelectedRepos((prev) =>
-      prev.includes(fullName)
-        ? prev.filter((item) => item !== fullName)
-        : [...prev, fullName],
-    );
+    setSelectedRepos((prev) => {
+      const exists = prev.includes(fullName);
+      if (exists) {
+        return prev.filter((item) => item !== fullName);
+      }
+      setRepoTokenMap((map) => ({ ...map, [fullName]: activeProfile.id }));
+      return [...prev, fullName];
+    });
   };
 
   const handleExportBackup = () => {
@@ -146,9 +215,13 @@ export function SettingsModal({
     }
   };
 
+  const validProfiles = profiles
+    .map((p) => ({ ...p, pat: p.pat.trim(), label: p.label.trim() || '토큰 프로필' }))
+    .filter((p) => Boolean(p.pat));
+
   const handleSave = async () => {
-    if (!pat.trim()) {
-      setError('GitHub PAT를 입력하세요.');
+    if (validProfiles.length === 0) {
+      setError('GitHub PAT를 최소 1개 이상 입력하세요.');
       return;
     }
     if (selectedRepos.length === 0) {
@@ -160,7 +233,9 @@ export function SettingsModal({
     try {
       await onSaveAndSync(
         {
-          pat: pat.trim(),
+          pat: validProfiles[0].pat,
+          tokenProfiles: validProfiles,
+          repoTokenMap,
           selectedRepos,
           localRootPath: localRootPath.trim(),
           ideScheme,
@@ -182,16 +257,19 @@ export function SettingsModal({
       return;
     }
     await onResetAll();
-    setPat('');
+    setProfiles([{ id: 'default', label: '기본 토큰', pat: '' }]);
+    setActiveProfileId('default');
+    setRepoTokenMap({});
     setSelectedRepos([]);
     setLocalRootPath('');
     setIdeScheme('vscode');
     setCustomStackMap({});
-    setAvailableRepos([]);
-    setAccountLogin(null);
+    setReposByProfile({});
     setConfirmReset(false);
     onClose();
   };
+
+  const profileLabelById = new Map(profiles.map((p) => [p.id, p.label]));
 
   return (
     <div
@@ -224,24 +302,73 @@ export function SettingsModal({
 
         {/* 본문 */}
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
-          {/* PAT 입력 섹션 */}
+          {/* 다중 계정/조직 토큰 프로필 탭 */}
           <div>
-            <div className="flex items-center justify-between">
-              <label htmlFor="github-pat-input" className="text-xs font-medium text-[var(--text-main)]">
-                읽기 전용 GitHub 토큰
-              </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--text-main)]">
+                읽기 전용 GitHub 토큰 프로필
+              </span>
               <span className="text-[11.5px] text-[var(--text-tertiary)]">
-                권한: Contents · Metadata 읽기 전용
+                권한: Contents · Metadata · Actions(선택) 읽기 전용
               </span>
             </div>
 
-            <div className="mt-2 flex items-center gap-2">
-              <div className="relative flex-1">
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {profiles.map((profile) => {
+                const isActive = profile.id === activeProfile.id;
+                return (
+                  <button
+                    key={profile.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveProfileId(profile.id);
+                      setShowPat(false);
+                      setError(null);
+                    }}
+                    className={`flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors duration-150 ${
+                      isActive
+                        ? 'border-[var(--border-luminous)] bg-[var(--bg-active)] font-medium text-[var(--text-main)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <span>{profile.label || '토큰 프로필'}</span>
+                    {profile.login && (
+                      <span className="font-mono-code text-[10.5px] text-[var(--text-tertiary)]">
+                        @{profile.login}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={handleAddProfile}
+                className="flex h-7 items-center gap-1 rounded-md border border-dashed border-[var(--border-hairline)] px-2 text-[11.5px] text-[var(--text-muted)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)]"
+              >
+                <Plus className="h-3 w-3" strokeWidth={1.75} />
+                <span>프로필 추가</span>
+              </button>
+            </div>
+
+            {/* 활성 프로필 이름 + PAT 입력 */}
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label="토큰 프로필 이름"
+                value={activeProfile.label}
+                onChange={(e) => updateActiveProfile({ label: e.target.value })}
+                placeholder="예: 개인 계정 / 조직명"
+                className="h-9 w-36 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-main)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--border-luminous)] focus:outline-none"
+              />
+
+              <div className="relative min-w-[200px] flex-1">
                 <input
                   id="github-pat-input"
                   type={showPat ? 'text' : 'password'}
-                  value={pat}
-                  onChange={(e) => setPat(e.target.value)}
+                  aria-label="읽기 전용 GitHub 토큰"
+                  value={activeProfile.pat}
+                  onChange={(e) => updateActiveProfile({ pat: e.target.value })}
                   placeholder="github_pat_..."
                   autoComplete="off"
                   spellCheck={false}
@@ -264,16 +391,28 @@ export function SettingsModal({
               <button
                 type="button"
                 onClick={handleFetchRepos}
-                disabled={loadingRepos || !pat.trim()}
+                disabled={loadingRepos || !activeProfile.pat.trim()}
                 className="flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border-luminous)] bg-[var(--bg-surface)] px-3.5 text-xs font-medium text-[var(--text-main)] transition-colors duration-150 hover:bg-[var(--bg-hover)] disabled:opacity-40"
               >
                 {loadingRepos && <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />}
                 <span>저장소 불러오기</span>
               </button>
+
+              {profiles.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleRemoveActiveProfile}
+                  title="이 프로필 삭제"
+                  aria-label="이 프로필 삭제"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--border-hairline)] text-[var(--text-tertiary)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                </button>
+              )}
             </div>
 
             <p className="mt-1.5 text-[11.5px] text-[var(--text-tertiary)]">
-              토큰은 브라우저 로컬에만 저장되며 GitHub API 직접 요청 외 외부 서버로 전송되지 않습니다.
+              개인 계정과 조직 저장소를 함께 추적하려면 프로필을 추가해 각 토큰에서 저장소를 선택하세요.
             </p>
           </div>
 
@@ -305,9 +444,9 @@ export function SettingsModal({
                 <span className="tnum text-[11.5px] text-[var(--text-muted)]">
                   {selectedRepos.length}개 선택됨
                 </span>
-                {accountLogin && (
+                {activeProfile.login && (
                   <span className="font-mono-code text-[11.5px] text-[var(--text-tertiary)]">
-                    @{accountLogin}
+                    @{activeProfile.login}
                   </span>
                 )}
               </div>
@@ -340,7 +479,7 @@ export function SettingsModal({
                   />
                 </div>
 
-                <div className="mt-2.5 max-h-56 divide-y divide-[var(--border-hairline)] overflow-y-auto rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+                <div className="mt-2.5 max-h-52 divide-y divide-[var(--border-hairline)] overflow-y-auto rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
                   {filteredRepos.length === 0 ? (
                     <div className="px-3 py-6 text-center text-xs text-[var(--text-tertiary)]">
                       조건에 맞는 저장소가 없습니다.
@@ -406,22 +545,30 @@ export function SettingsModal({
                   현재 선택된 저장소 목록입니다. 저장소를 추가하거나 변경하려면 위에서 저장소 불러오기를 누르세요.
                 </p>
                 <div className="flex flex-wrap gap-1.5">
-                  {selectedRepos.map((fullName) => (
-                    <span
-                      key={fullName}
-                      className="font-mono-code flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[11.5px] text-[var(--text-secondary)]"
-                    >
-                      <span>{fullName}</span>
-                      <button
-                        type="button"
-                        onClick={() => toggleRepo(fullName)}
-                        aria-label={`${fullName} 제거`}
-                        className="text-[var(--text-tertiary)] hover:text-[var(--text-main)]"
+                  {selectedRepos.map((fullName) => {
+                    const mappedLabel = profileLabelById.get(repoTokenMap[fullName] ?? '');
+                    return (
+                      <span
+                        key={fullName}
+                        className="font-mono-code flex h-7 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[11.5px] text-[var(--text-secondary)]"
                       >
-                        <X className="h-3 w-3" strokeWidth={1.75} />
-                      </button>
-                    </span>
-                  ))}
+                        <span>{fullName}</span>
+                        {profiles.length > 1 && mappedLabel && (
+                          <span className="font-sans text-[10.5px] text-[var(--text-tertiary)]">
+                            · {mappedLabel}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => toggleRepo(fullName)}
+                          aria-label={`${fullName} 제거`}
+                          className="text-[var(--text-tertiary)] hover:text-[var(--text-main)]"
+                        >
+                          <X className="h-3 w-3" strokeWidth={1.75} />
+                        </button>
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
             ) : (
@@ -432,7 +579,7 @@ export function SettingsModal({
           </div>
 
           {/* 로컬 IDE 바로 열기 & 설정 백업 */}
-          <div className="border-t border-[var(--border-hairline)] pt-4 space-y-3">
+          <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
             <div className="flex items-center gap-2">
               <FolderCode className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.75} />
               <span className="text-xs font-medium text-[var(--text-main)]">
@@ -522,7 +669,7 @@ export function SettingsModal({
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving || !pat.trim() || selectedRepos.length === 0}
+              disabled={saving || validProfiles.length === 0 || selectedRepos.length === 0}
               className="flex h-9 items-center gap-1.5 rounded-md bg-[var(--btn-primary-bg)] px-4 text-xs font-medium text-[var(--btn-primary-fg)] transition-opacity duration-150 hover:opacity-90 disabled:opacity-40"
             >
               {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />}

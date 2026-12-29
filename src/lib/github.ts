@@ -1,7 +1,15 @@
-import type { CachedDoc, DocKey, GitHubRepoSummary, RepoMeta } from '../types/cockpit';
+import type {
+  CachedDoc,
+  CiStatusType,
+  DocKey,
+  GitHubRepoSummary,
+  RepoMeta,
+  RepoSignals,
+} from '../types/cockpit';
 import {
   decodeBase64Utf8,
   extractStackFromPackageJson,
+  extractStackFromTree,
   resolveRepoMetadata,
 } from './parsers';
 
@@ -21,8 +29,33 @@ interface GitHubApiRepo {
   default_branch: string;
   html_url: string;
   pushed_at: string | null;
+  open_issues_count?: number;
   fork: boolean;
   archived: boolean;
+}
+
+interface GitHubWorkflowRun {
+  status?: string;
+  conclusion?: string | null;
+  html_url?: string;
+}
+
+function mapWorkflowRunToCiStatus(run?: GitHubWorkflowRun): {
+  ciStatus: CiStatusType;
+  ciConclusion?: string;
+  ciRunUrl?: string;
+} {
+  if (!run) return { ciStatus: 'none' };
+  if (run.status && run.status !== 'completed') {
+    return { ciStatus: 'in_progress', ciConclusion: run.status, ciRunUrl: run.html_url };
+  }
+  const c = run.conclusion ?? '';
+  if (c === 'success') return { ciStatus: 'success', ciConclusion: c, ciRunUrl: run.html_url };
+  if (c === 'failure' || c === 'timed_out' || c === 'action_required') {
+    return { ciStatus: 'failure', ciConclusion: c, ciRunUrl: run.html_url };
+  }
+  if (c) return { ciStatus: 'neutral', ciConclusion: c, ciRunUrl: run.html_url };
+  return { ciStatus: 'none', ciRunUrl: run.html_url };
 }
 
 interface GitHubTreeEntry {
@@ -207,28 +240,38 @@ export async function syncSingleRepo(
   fullName: string,
   existing?: RepoMeta,
   customStackMap?: Record<string, string>,
+  tokenProfileId?: string,
 ): Promise<{ repo: RepoMeta; rateLimit: RateLimitInfo }> {
   const nowIso = new Date().toISOString();
   const repoRes = await githubFetch(`/repos/${fullName}`, pat, existing?.etag);
   let latestRateLimit = repoRes.rateLimit;
 
-  if (repoRes.response.status === 304 && existing) {
+  if (repoRes.response.status === 304 && existing && existing.signals) {
     return {
-      repo: { ...existing, syncedAt: nowIso },
+      repo: { ...existing, tokenProfileId: tokenProfileId ?? existing.tokenProfileId, syncedAt: nowIso },
       rateLimit: latestRateLimit,
     };
   }
 
-  if (!repoRes.response.ok) {
-    throw new Error(`${fullName} 조회 실패 (HTTP ${repoRes.response.status})`);
+  // 304이지만 아직 v1.2 signals가 없는 레거시 캐시라면 ETag 없이 1회 재조회
+  const effectiveRepoRes =
+    repoRes.response.status === 304
+      ? await githubFetch(`/repos/${fullName}`, pat)
+      : repoRes;
+  if (effectiveRepoRes.rateLimit.remaining !== null) {
+    latestRateLimit = effectiveRepoRes.rateLimit;
   }
 
-  const repoData = (await repoRes.response.json()) as GitHubApiRepo;
-  const etag = repoRes.response.headers.get('etag') ?? undefined;
+  if (!effectiveRepoRes.response.ok) {
+    throw new Error(`${fullName} 조회 실패 (HTTP ${effectiveRepoRes.response.status})`);
+  }
+
+  const repoData = (await effectiveRepoRes.response.json()) as GitHubApiRepo;
+  const etag = effectiveRepoRes.response.headers.get('etag') ?? undefined;
   const branch = repoData.default_branch || 'main';
 
-  // 최신 커밋 1건 & Git Trees API 병렬 요청
-  const [commitsRes, treeRes] = await Promise.all([
+  // 최신 커밋 1건, Git Trees API, 최근 CI 실행, 열린 PR 목록 병렬 요청
+  const [commitsRes, treeRes, actionsRes, pullsRes] = await Promise.all([
     githubFetch(
       `/repos/${fullName}/commits?sha=${encodeURIComponent(branch)}&per_page=1`,
       pat,
@@ -237,6 +280,11 @@ export async function syncSingleRepo(
       `/repos/${fullName}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
       pat,
     ),
+    githubFetch(
+      `/repos/${fullName}/actions/runs?branch=${encodeURIComponent(branch)}&per_page=1`,
+      pat,
+    ).catch(() => null),
+    githubFetch(`/repos/${fullName}/pulls?state=open&per_page=100`, pat).catch(() => null),
   ]);
 
   latestRateLimit = treeRes.rateLimit.remaining !== null ? treeRes.rateLimit : commitsRes.rateLimit;
@@ -256,13 +304,44 @@ export async function syncSingleRepo(
     }
   }
 
+  let ciInfo: { ciStatus: CiStatusType; ciConclusion?: string; ciRunUrl?: string } = {
+    ciStatus: 'none',
+  };
+  if (actionsRes?.response.ok) {
+    const actionsJson = (await actionsRes.response.json()) as {
+      workflow_runs?: GitHubWorkflowRun[];
+    };
+    ciInfo = mapWorkflowRunToCiStatus(actionsJson.workflow_runs?.[0]);
+    if (actionsRes.rateLimit.remaining !== null) latestRateLimit = actionsRes.rateLimit;
+  }
+
+  let openPrCount = 0;
+  if (pullsRes?.response.ok) {
+    const pulls = (await pullsRes.response.json()) as unknown[];
+    openPrCount = Array.isArray(pulls) ? pulls.length : 0;
+    if (pullsRes.rateLimit.remaining !== null) latestRateLimit = pullsRes.rateLimit;
+  }
+  const totalOpen = repoData.open_issues_count ?? 0;
+  const openIssueCount = Math.max(0, totalOpen - openPrCount);
+
+  const signals: RepoSignals = {
+    ciStatus: ciInfo.ciStatus,
+    ciConclusion: ciInfo.ciConclusion,
+    ciRunUrl: ciInfo.ciRunUrl,
+    openPrCount,
+    openIssueCount,
+  };
+
   let packageJsonPath: string | null = null;
   let projectMetaPath: string | null = null;
   let docPaths: Partial<Record<DocKey, string>> = {};
+  let treeBlobPaths: string[] = [];
 
   if (treeRes.response.ok) {
     const treeJson = (await treeRes.response.json()) as { tree?: GitHubTreeEntry[] };
-    const discovered = discoverTargetPaths(treeJson.tree ?? []);
+    const entries = treeJson.tree ?? [];
+    treeBlobPaths = entries.filter((e) => e.type === 'blob').map((e) => e.path);
+    const discovered = discoverTargetPaths(entries);
     packageJsonPath = discovered.packageJsonPath;
     projectMetaPath = discovered.projectMetaPath;
     docPaths = discovered.docPaths;
@@ -302,7 +381,12 @@ export async function syncSingleRepo(
     }
   }
 
-  const stack = extractStackFromPackageJson(pkgResult?.content, customStackMap);
+  const stack = Array.from(
+    new Set([
+      ...extractStackFromPackageJson(pkgResult?.content, customStackMap),
+      ...extractStackFromTree(treeBlobPaths),
+    ]),
+  );
   const { meta: resolvedMeta, metaSource } = resolveRepoMetadata(
     metaJsonResult?.content,
     docs.SPEC?.content,
@@ -327,8 +411,10 @@ export async function syncSingleRepo(
     tools: resolvedMeta.tools,
     deployUrl: resolvedMeta.deployUrl,
     nextAction: resolvedMeta.nextAction,
+    signals,
     docs,
     metaSource,
+    tokenProfileId,
     etag,
     syncedAt: nowIso,
   };
@@ -338,9 +424,10 @@ export async function syncSingleRepo(
 
 /**
  * 선택된 저장소 목록(Allowlist)을 제한된 동시성으로 일괄 동기화합니다.
+ * 다중 계정/조직 토큰 프로필이 있으면 저장소별 매핑 토큰을 사용합니다.
  */
 export async function syncSelectedRepos(
-  pat: string,
+  resolvePat: (fullName: string) => { pat: string; profileId?: string },
   selectedRepos: string[],
   existingMap: Map<string, RepoMeta>,
   customStackMap?: Record<string, string>,
@@ -360,12 +447,18 @@ export async function syncSelectedRepos(
     while (queue.length > 0) {
       const fullName = queue.shift();
       if (!fullName) break;
+      const { pat, profileId } = resolvePat(fullName);
+      if (!pat.trim()) {
+        errors.push(`${fullName}: 연결된 GitHub 토큰이 없습니다.`);
+        continue;
+      }
       try {
         const { repo, rateLimit } = await syncSingleRepo(
           pat,
           fullName,
           existingMap.get(fullName),
           customStackMap,
+          profileId,
         );
         results.push(repo);
         if (rateLimit.remaining !== null) {

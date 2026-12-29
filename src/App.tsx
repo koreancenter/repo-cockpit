@@ -48,8 +48,10 @@ import {
 import { formatSyncClock } from './lib/parsers';
 import {
   clearStoredSettings,
+  hasAnyPat,
   loadSettings,
   loadUiPrefs,
+  resolvePatForRepo,
   saveSettings,
   saveUiPrefs,
 } from './lib/storage';
@@ -142,7 +144,7 @@ export default function App() {
       targetSettings: CockpitSettings,
       initialRateLimit?: RateLimitInfo,
     ) => {
-      if (!targetSettings.pat.trim() || targetSettings.selectedRepos.length === 0) {
+      if (!hasAnyPat(targetSettings) || targetSettings.selectedRepos.length === 0) {
         return;
       }
 
@@ -155,7 +157,7 @@ export default function App() {
       try {
         const existingMap = new Map(repos.map((r) => [r.fullName, r]));
         const { repos: synced, errors, rateLimit } = await syncSelectedRepos(
-          targetSettings.pat,
+          (fullName) => resolvePatForRepo(targetSettings, fullName),
           targetSettings.selectedRepos,
           existingMap,
           targetSettings.customStackMap,
@@ -205,7 +207,8 @@ export default function App() {
 
   const handleRefreshSingleRepo = useCallback(
     async (repo: RepoMeta) => {
-      if (!settings.pat.trim()) {
+      const { pat, profileId } = resolvePatForRepo(settings, repo.fullName);
+      if (!pat.trim()) {
         setSettingsOpen(true);
         return;
       }
@@ -213,10 +216,11 @@ export default function App() {
       setSyncStatus((prev) => ({ ...prev, error: null }));
       try {
         const { repo: updated, rateLimit } = await syncSingleRepo(
-          settings.pat,
+          pat,
           repo.fullName,
           repo,
           settings.customStackMap,
+          profileId,
         );
         await upsertCachedRepo(updated);
         const nowIso = new Date().toISOString();
@@ -247,7 +251,7 @@ export default function App() {
         setRefreshingRepo(null);
       }
     },
-    [settings.pat, settings.customStackMap, syncStatus.rateLimitRemaining, syncStatus.rateLimitTotal],
+    [settings, syncStatus.rateLimitRemaining, syncStatus.rateLimitTotal],
   );
 
   const handleResetAll = useCallback(async () => {
@@ -329,7 +333,7 @@ export default function App() {
     [repos, selectedRepoFullName],
   );
 
-  const canSync = Boolean(settings.pat.trim()) && settings.selectedRepos.length > 0;
+  const canSync = hasAnyPat(settings) && settings.selectedRepos.length > 0;
   const syncClock = formatSyncClock(syncStatus.lastSyncedAt);
 
   // 전역 키보드 단축키 (/, 1/2/3, r, j/k, Enter)

@@ -390,3 +390,117 @@ export function formatSyncClock(isoDate?: string | null): string | null {
   const mm = String(date.getMinutes()).padStart(2, '0');
   return `${hh}:${mm}`;
 }
+
+const TREE_STACK_RULES: Array<{ match: (lowerPath: string) => boolean; tag: string }> = [
+  {
+    match: (p) => p === 'pyproject.toml' || p === 'requirements.txt' || p === 'setup.py',
+    tag: 'Python',
+  },
+  { match: (p) => p === 'cargo.toml', tag: 'Rust' },
+  { match: (p) => p === 'go.mod', tag: 'Go' },
+  {
+    match: (p) =>
+      p === 'dockerfile' ||
+      p === 'docker-compose.yml' ||
+      p === 'docker-compose.yaml' ||
+      p === 'compose.yml',
+    tag: 'Docker',
+  },
+  {
+    match: (p) => p === 'wrangler.toml' || p === 'wrangler.json' || p === 'wrangler.jsonc',
+    tag: 'Cloudflare',
+  },
+  { match: (p) => p === 'vercel.json', tag: 'Vercel' },
+  { match: (p) => p === 'firebase.json', tag: 'Firebase' },
+  { match: (p) => p === 'supabase/config.toml', tag: 'Supabase' },
+  { match: (p) => p === 'pubspec.yaml', tag: 'Flutter' },
+  { match: (p) => p === 'package.swift', tag: 'Swift' },
+  { match: (p) => p === 'gemfile', tag: 'Ruby' },
+  {
+    match: (p) => p === 'pom.xml' || p === 'build.gradle' || p === 'build.gradle.kts',
+    tag: 'Java',
+  },
+  { match: (p) => p === 'composer.json', tag: 'PHP' },
+];
+
+/**
+ * Git Trees API 파일 경로 목록에서 비-Node 생태계 및 인프라 스택 태그를 자동 감지합니다.
+ */
+export function extractStackFromTree(filePaths: string[]): string[] {
+  const lowerPaths = filePaths.map((p) => p.toLowerCase());
+  const tags = new Set<string>();
+  for (const rule of TREE_STACK_RULES) {
+    if (lowerPaths.some((p) => rule.match(p))) {
+      tags.add(rule.tag);
+    }
+  }
+  return Array.from(tags);
+}
+
+export interface MarkdownHeading {
+  id: string;
+  level: 1 | 2 | 3;
+  text: string;
+}
+
+export function slugifyHeading(text: string): string {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[`*_~[\]()]/g, '')
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-');
+}
+
+/**
+ * 마크다운 본문에서 펜스 코드 블록 외부의 H1~H3 헤딩을 추출합니다.
+ */
+export function extractMarkdownHeadings(markdown: string): MarkdownHeading[] {
+  const headings: MarkdownHeading[] = [];
+  const counts = new Map<string, number>();
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  let inFence = false;
+
+  for (const line of lines) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+
+    const match = line.match(/^(#{1,3})\s+(.+?)\s*#*$/);
+    if (!match) continue;
+    const level = match[1].length as 1 | 2 | 3;
+    const text = match[2].replace(/[`*_~]/g, '').trim();
+    if (!text) continue;
+
+    const baseSlug = slugifyHeading(text) || `section-${headings.length + 1}`;
+    const seen = counts.get(baseSlug) ?? 0;
+    counts.set(baseSlug, seen + 1);
+    const id = seen === 0 ? baseSlug : `${baseSlug}-${seen}`;
+
+    headings.push({ id, level, text });
+  }
+  return headings;
+}
+
+/**
+ * Frontmatter가 없는 저장소에 바로 붙여넣을 수 있는 SPEC.md YAML Frontmatter 템플릿을 생성합니다.
+ */
+export function buildSpecFrontmatterTemplate(repoName: string): string {
+  const now = new Date();
+  const yyyyMm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  return [
+    '---',
+    `title: "${repoName}"`,
+    'stage: "mvp"',
+    'priority: "P1"',
+    `target_window: "${yyyyMm}"`,
+    'tools: ["VS Code"]',
+    'infra: ["Cloudflare Pages"]',
+    'deploy_url: ""',
+    'next_action: "핵심 기능 명세 및 다음 작업 작성"',
+    '---',
+  ].join('\n');
+}

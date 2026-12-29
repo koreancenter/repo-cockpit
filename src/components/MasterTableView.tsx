@@ -1,6 +1,7 @@
 import { ExternalLink, Globe, Lock, RefreshCw } from 'lucide-react';
 import { formatRelativeTime } from '../lib/parsers';
 import {
+  CI_STATUS_META,
   PRIORITY_META,
   STAGE_META,
   STAGE_ORDER,
@@ -167,6 +168,7 @@ export function MasterTableView({
                 <th scope="col" className="px-3 py-2.5 font-medium">목표 시점</th>
                 <th scope="col" className="px-3 py-2.5 font-medium">스택 &amp; 인프라</th>
                 <th scope="col" className="px-3 py-2.5 font-medium">개발 툴</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">상태</th>
                 <th scope="col" className="px-3 py-2.5 text-right font-medium">최근 커밋</th>
                 <th scope="col" className="px-3 py-2.5 font-medium">다음 작업</th>
                 <th scope="col" className="py-2.5 pl-3 pr-4 text-right font-medium">링크</th>
@@ -252,6 +254,38 @@ export function MasterTableView({
                     {/* 개발 툴 */}
                     <td className="max-w-[180px] px-3 py-2">
                       <CompactChips items={repo.tools} />
+                    </td>
+
+                    {/* 경량 GitHub 상태 신호 (CI 도트 · PR · 이슈) */}
+                    <td className="tnum whitespace-nowrap px-3 py-2 text-xs">
+                      {repo.signals &&
+                      (repo.signals.ciStatus !== 'none' ||
+                        repo.signals.openPrCount > 0 ||
+                        repo.signals.openIssueCount > 0) ? (
+                        <div className="flex items-center gap-2">
+                          {repo.signals.ciStatus !== 'none' && (
+                            <span
+                              title={CI_STATUS_META[repo.signals.ciStatus].label}
+                              className={`inline-flex items-center ${CI_STATUS_META[repo.signals.ciStatus].jewelClass}`}
+                            >
+                              <span className="rc-jewel-dot" />
+                            </span>
+                          )}
+                          {(repo.signals.openPrCount > 0 || repo.signals.openIssueCount > 0) && (
+                            <span className="text-[11.5px] text-[var(--text-muted)]">
+                              {repo.signals.openPrCount > 0 ? `PR ${repo.signals.openPrCount}` : ''}
+                              {repo.signals.openPrCount > 0 && repo.signals.openIssueCount > 0
+                                ? ' · '
+                                : ''}
+                              {repo.signals.openIssueCount > 0
+                                ? `이슈 ${repo.signals.openIssueCount}`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[var(--text-tertiary)]">-</span>
+                      )}
                     </td>
 
                     {/* 최근 커밋 */}

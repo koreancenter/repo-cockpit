@@ -1,19 +1,32 @@
-import { useEffect, useMemo, useState } from 'react';
-import Markdown from 'react-markdown';
+import { isValidElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
   ExternalLink,
+  FileCode2,
   FileText,
   FolderCode,
   Globe,
+  ListTree,
   Lock,
   Pencil,
   Printer,
   RefreshCw,
   X,
 } from 'lucide-react';
-import { formatRelativeTime, parseSpecFrontmatter } from '../lib/parsers';
 import {
+  buildSpecFrontmatterTemplate,
+  extractMarkdownHeadings,
+  formatRelativeTime,
+  parseSpecFrontmatter,
+  slugifyHeading,
+} from '../lib/parsers';
+import {
+  CI_STATUS_META,
   DOC_KEYS,
   PRIORITY_META,
   STAGE_META,
@@ -41,6 +54,55 @@ function buildIdeUrl(
   return `${scheme}://file${prefix}/${encodeURIComponent(repoName)}`;
 }
 
+function extractTextFromNode(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractTextFromNode).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractTextFromNode(node.props.children);
+  }
+  return '';
+}
+
+function CopyablePre({ children }: { children?: ReactNode }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    const codeText = extractTextFromNode(children).replace(/\n$/, '');
+    if (!codeText) return;
+    try {
+      await navigator.clipboard.writeText(codeText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // 클립보드 권한이 없는 환경에서는 조용히 무시
+    }
+  };
+
+  return (
+    <div className="group relative">
+      <button
+        type="button"
+        onClick={() => void handleCopy()}
+        aria-label="코드 복사"
+        className="no-print absolute right-2 top-2 flex h-6 items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11px] text-[var(--text-muted)] opacity-0 transition-opacity duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)] group-hover:opacity-100 focus-visible:opacity-100"
+      >
+        {copied ? (
+          <>
+            <Check className="h-3 w-3 text-[#56D4A8]" strokeWidth={2} />
+            <span>복사됨</span>
+          </>
+        ) : (
+          <>
+            <Copy className="h-3 w-3" strokeWidth={1.75} />
+            <span>복사</span>
+          </>
+        )}
+      </button>
+      <pre>{children}</pre>
+    </div>
+  );
+}
+
 export function DocumentReaderDrawer({
   repo,
   isRefreshing,
@@ -55,6 +117,9 @@ export function DocumentReaderDrawer({
   }, [repo]);
 
   const [selectedDocKey, setSelectedDocKey] = useState<DocKey | null>(null);
+  const [tocOpen, setTocOpen] = useState(false);
+  const [templateCopied, setTemplateCopied] = useState(false);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
 
   const activeDocKey = useMemo<DocKey | null>(() => {
     if (!repo) return null;
@@ -72,6 +137,37 @@ export function DocumentReaderDrawer({
     return activeDoc.content;
   }, [activeDoc]);
 
+  const headings = useMemo(
+    () => extractMarkdownHeadings(renderedMarkdown),
+    [renderedMarkdown],
+  );
+
+  const markdownComponents = useMemo<Components>(() => {
+    const idQueueByText = new Map<string, string[]>();
+    for (const h of headings) {
+      const key = slugifyHeading(h.text);
+      const list = idQueueByText.get(key) ?? [];
+      list.push(h.id);
+      idQueueByText.set(key, list);
+    }
+
+    const resolveHeadingId = (children: ReactNode): string => {
+      const key = slugifyHeading(extractTextFromNode(children).trim());
+      const queue = idQueueByText.get(key);
+      if (queue && queue.length > 0) {
+        return queue.shift() ?? key;
+      }
+      return key || 'section';
+    };
+
+    return {
+      pre: ({ children }) => <CopyablePre>{children}</CopyablePre>,
+      h1: ({ children }) => <h1 id={resolveHeadingId(children)}>{children}</h1>,
+      h2: ({ children }) => <h2 id={resolveHeadingId(children)}>{children}</h2>,
+      h3: ({ children }) => <h3 id={resolveHeadingId(children)}>{children}</h3>,
+    };
+  }, [headings]);
+
   useEffect(() => {
     if (!repo) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -86,6 +182,29 @@ export function DocumentReaderDrawer({
   const stageInfo = STAGE_META[repo.stage];
   const priorityInfo = PRIORITY_META[repo.priority];
   const relTime = formatRelativeTime(repo.pushedAt);
+  const showSpecTemplateButton =
+    repo.stage === 'untracked' || repo.metaSource === 'fallback';
+  const signals = repo.signals;
+  const ciInfo = signals ? CI_STATUS_META[signals.ciStatus] : null;
+
+  const handleCopySpecTemplate = async () => {
+    try {
+      await navigator.clipboard.writeText(buildSpecFrontmatterTemplate(repo.name));
+      setTemplateCopied(true);
+      setTimeout(() => setTemplateCopied(false), 1800);
+    } catch {
+      // 클립보드 권한이 없는 환경에서는 무시
+    }
+  };
+
+  const handleJumpToHeading = (id: string) => {
+    const container = scrollBodyRef.current;
+    if (!container) return;
+    const target = container.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   return (
     <div
@@ -125,16 +244,35 @@ export function DocumentReaderDrawer({
                 <span className="font-mono-code tnum text-xs text-[var(--text-muted)]">
                   {repo.targetWindow || 'Backlog'}
                 </span>
+                {signals && ciInfo && signals.ciStatus !== 'none' && (
+                  <a
+                    href={signals.ciRunUrl || `${repo.htmlUrl}/actions`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`flex items-center gap-1.5 text-xs ${ciInfo.jewelClass} hover:underline`}
+                  >
+                    <span className="rc-jewel-dot" />
+                    <span className="rc-jewel-label">{ciInfo.label}</span>
+                  </a>
+                )}
               </div>
 
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
                 <span className="font-mono-code">{repo.fullName}</span>
                 <span className="text-[var(--text-tertiary)]">·</span>
                 <span className="tnum">최근 커밋 {relTime.label}</span>
+                {signals && (signals.openPrCount > 0 || signals.openIssueCount > 0) && (
+                  <>
+                    <span className="text-[var(--text-tertiary)]">·</span>
+                    <span className="tnum">
+                      PR {signals.openPrCount} · 이슈 {signals.openIssueCount}
+                    </span>
+                  </>
+                )}
                 {repo.lastCommitMessage && (
                   <>
                     <span className="text-[var(--text-tertiary)]">·</span>
-                    <span className="truncate max-w-md text-[var(--text-secondary)]">
+                    <span className="max-w-md truncate text-[var(--text-secondary)]">
                       {repo.lastCommitMessage}
                     </span>
                   </>
@@ -224,6 +362,26 @@ export function DocumentReaderDrawer({
                   <span>GitHub에서 수정</span>
                 </a>
               )}
+              {showSpecTemplateButton && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopySpecTemplate()}
+                  title="SPEC.md 상단에 붙여넣을 YAML Frontmatter 템플릿 복사"
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)]"
+                >
+                  {templateCopied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#56D4A8]" strokeWidth={2} />
+                      <span>템플릿 복사됨</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileCode2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>SPEC 템플릿 복사</span>
+                    </>
+                  )}
+                </button>
+              )}
               <a
                 href={repo.htmlUrl}
                 target="_blank"
@@ -283,14 +441,67 @@ export function DocumentReaderDrawer({
         </div>
 
         {/* 마크다운 본문 캔버스 */}
-        <div className="flex-1 overflow-y-auto px-8 py-6 print:overflow-visible print:px-0">
+        <div
+          ref={scrollBodyRef}
+          className="flex-1 overflow-y-auto px-8 py-6 print:overflow-visible print:px-0"
+        >
           {activeDoc ? (
             <>
-              <div className="no-print mb-4 font-mono-code text-[11.5px] text-[var(--text-tertiary)]">
-                {activeDoc.path}
+              <div className="no-print mb-4 flex items-center justify-between gap-2">
+                <span className="font-mono-code text-[11.5px] text-[var(--text-tertiary)]">
+                  {activeDoc.path}
+                </span>
+
+                {headings.length >= 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setTocOpen((v) => !v)}
+                    aria-expanded={tocOpen}
+                    className="flex h-7 items-center gap-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11.5px] text-[var(--text-muted)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)]"
+                  >
+                    <ListTree className="h-3 w-3" strokeWidth={1.75} />
+                    <span className="tnum">목차 ({headings.length})</span>
+                    {tocOpen ? (
+                      <ChevronDown className="h-3 w-3" strokeWidth={1.75} />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" strokeWidth={1.75} />
+                    )}
+                  </button>
+                )}
               </div>
+
+              {tocOpen && headings.length >= 3 && (
+                <nav
+                  aria-label="문서 목차"
+                  className="no-print mb-5 max-w-[68ch] rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3"
+                >
+                  <ul className="space-y-1 text-xs">
+                    {headings.map((h) => (
+                      <li
+                        key={h.id}
+                        style={{ paddingLeft: `${(h.level - 1) * 12}px` }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleJumpToHeading(h.id)}
+                          className="block w-full truncate py-0.5 text-left text-[var(--text-muted)] transition-colors duration-150 hover:text-[var(--text-main)]"
+                        >
+                          {h.text}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </nav>
+              )}
+
               <article className="rc-markdown">
-                <Markdown remarkPlugins={[remarkGfm]}>{renderedMarkdown}</Markdown>
+                <Markdown
+                  key={`${repo.fullName}:${activeDoc.key}`}
+                  remarkPlugins={[remarkGfm]}
+                  components={markdownComponents}
+                >
+                  {renderedMarkdown}
+                </Markdown>
               </article>
             </>
           ) : (
