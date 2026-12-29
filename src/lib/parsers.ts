@@ -21,6 +21,7 @@ export interface ParsedSpecMeta {
   infra: string[];
   deployUrl: string;
   nextAction: string;
+  isPublic?: boolean;
 }
 
 /**
@@ -184,6 +185,9 @@ export function parseSpecFrontmatter(markdown?: string): {
     return [];
   };
 
+  const rawPublic = typeof record.public === 'string' ? record.public.toLowerCase() : '';
+  const isPublic = rawPublic === 'true';
+
   return {
     meta: {
       title: typeof record.title === 'string' && record.title.trim() ? record.title.trim() : undefined,
@@ -194,6 +198,7 @@ export function parseSpecFrontmatter(markdown?: string): {
       infra: toStringArray(record.infra),
       deployUrl: typeof record.deploy_url === 'string' ? record.deploy_url.trim() : '',
       nextAction: typeof record.next_action === 'string' ? record.next_action.trim() : '',
+      isPublic,
     },
     body,
   };
@@ -248,6 +253,10 @@ export function parseProjectMetaJson(jsonText?: string): Partial<ParsedSpecMeta>
     if (typeof rawNext === 'string') {
       result.nextAction = rawNext.trim();
     }
+    const rawPublic = raw.public ?? raw.isPublic;
+    if (typeof rawPublic === 'boolean') {
+      result.isPublic = rawPublic;
+    }
 
     return result;
   } catch {
@@ -280,6 +289,7 @@ export function resolveRepoMetadata(
         infra: jsonMeta.infra && jsonMeta.infra.length > 0 ? jsonMeta.infra : specMeta.infra,
         deployUrl: jsonMeta.deployUrl || specMeta.deployUrl,
         nextAction: jsonMeta.nextAction || specMeta.nextAction,
+        isPublic: jsonMeta.isPublic ?? specMeta.isPublic ?? false,
       },
       metaSource: 'project.meta.json',
     };
@@ -501,6 +511,7 @@ export function buildSpecFrontmatterTemplate(repoName: string): string {
     'infra: ["Cloudflare Pages"]',
     'deploy_url: ""',
     'next_action: "핵심 기능 명세 및 다음 작업 작성"',
+    'public: false',
     '---',
   ].join('\n');
 }

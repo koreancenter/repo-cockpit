@@ -411,6 +411,7 @@ export async function syncSingleRepo(
     tools: resolvedMeta.tools,
     deployUrl: resolvedMeta.deployUrl,
     nextAction: resolvedMeta.nextAction,
+    isPublic: Boolean(resolvedMeta.isPublic && !repoData.private),
     signals,
     docs,
     metaSource,

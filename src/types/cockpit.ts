@@ -54,6 +54,7 @@ export interface RepoMeta {
   tools: string[];       // Frontmatter tools
   deployUrl: string;
   nextAction: string;
+  isPublic?: boolean;    // Frontmatter / project.meta.json public: true (공개 포트폴리오 노출 여부)
 
   // 경량 GitHub 상태 신호 (v1.2)
   signals?: RepoSignals;
@@ -83,6 +84,22 @@ export interface TokenProfile {
   login?: string;      // 확인된 GitHub 로그인명
 }
 
+export interface PublicPortfolioItem {
+  fullName: string;
+  name: string;
+  title: string;
+  description: string;
+  stage: StageType;
+  priority: PriorityType;
+  targetWindow: string;
+  stack: string[];
+  infra: string[];
+  tools: string[];
+  deployUrl: string;
+  htmlUrl: string;
+  pushedAt: string;
+}
+
 export interface CockpitSettings {
   pat: string;                              // 레거시/기본 토큰 (tokenProfiles[0]과 동기화)
   tokenProfiles?: TokenProfile[];           // 다중 계정/조직 PAT 프로필 목록 (v1.2)
@@ -91,6 +108,8 @@ export interface CockpitSettings {
   localRootPath?: string;                   // 로컬 개발 루트 경로 (예: /home/user/Developer)
   ideScheme?: IdeScheme;                    // IDE URI 스킴 (기본: vscode)
   customStackMap?: Record<string, string>;  // package.json 의존성 -> 표시 태그 커스텀 매핑
+  syncSecret?: string;                      // Cloudflare D1 멀티 디바이스 동기화 키 (v2.0)
+  autoCloudSync?: boolean;                  // GitHub 동기화 후 D1 자동 업로드 여부 (v2.0)
 }
 
 export interface GitHubRepoSummary {

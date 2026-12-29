@@ -32,6 +32,18 @@ const TimelineView = lazy(() =>
     default: m.TimelineView,
   })),
 );
+const PortfolioView = lazy(() =>
+  import('./components/PortfolioView').then((m) => ({
+    default: m.PortfolioView,
+  })),
+);
+
+function isPortfolioPath(): boolean {
+  return (
+    window.location.pathname === '/portfolio' ||
+    window.location.pathname.startsWith('/portfolio/')
+  );
+}
 import {
   clearAllCachedData,
   getAllCachedRepos,
@@ -40,6 +52,7 @@ import {
   saveCachedSyncMeta,
   upsertCachedRepo,
 } from './lib/db';
+import { pullFromCloud, pushToCloud } from './lib/cloudSync';
 import {
   syncSelectedRepos,
   syncSingleRepo,
@@ -75,6 +88,7 @@ const VIEW_TABS: { id: ViewMode; label: string; icon: typeof Table2 }[] = [
 export default function App() {
   const initialPrefs = useMemo(() => loadUiPrefs(), []);
 
+  const [isPortfolioRoute, setIsPortfolioRoute] = useState<boolean>(() => isPortfolioPath());
   const [settings, setSettings] = useState<CockpitSettings>(() => loadSettings());
   const [repos, setRepos] = useState<RepoMeta[]>([]);
   const [cacheLoaded, setCacheLoaded] = useState(false);
@@ -102,6 +116,18 @@ export default function App() {
     rateLimitTotal: null,
     error: null,
   });
+
+  // 브라우저 뒤로/앞으로 탐색 시 /portfolio 라우트 동기화
+  useEffect(() => {
+    const handlePopState = () => setIsPortfolioRoute(isPortfolioPath());
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const navigateRoute = useCallback((path: '/' | '/portfolio') => {
+    window.history.pushState(null, '', path);
+    setIsPortfolioRoute(path === '/portfolio');
+  }, []);
 
   // 앱 실행 시 네트워크를 기다리지 않고 IndexedDB 캐시 즉시 로드
   useEffect(() => {
@@ -185,6 +211,23 @@ export default function App() {
           rateLimitTotal: total,
           error: errors.length > 0 ? errors.join(' / ') : null,
         });
+
+        // 선택적 자동 클라우드 동기화 (Cloudflare D1, PAT 제외)
+        if (targetSettings.autoCloudSync && targetSettings.syncSecret?.trim()) {
+          pushToCloud(targetSettings.syncSecret.trim(), {
+            repos: synced,
+            selectedRepos: targetSettings.selectedRepos,
+            customStackMap: targetSettings.customStackMap,
+          }).catch((cloudErr) => {
+            setSyncStatus((prev) => ({
+              ...prev,
+              error:
+                cloudErr instanceof Error
+                  ? `클라우드 자동 업로드 실패: ${cloudErr.message}`
+                  : '클라우드 자동 업로드 실패',
+            }));
+          });
+        }
       } catch (err) {
         setSyncStatus((prev) => ({
           ...prev,
@@ -203,6 +246,58 @@ export default function App() {
       await runFullSync(nextSettings, rateLimit);
     },
     [runFullSync],
+  );
+
+  const handleCloudPull = useCallback(
+    async (syncSecret: string) => {
+      const snapshot = await pullFromCloud(syncSecret);
+      const nextSettings: CockpitSettings = {
+        ...settings,
+        selectedRepos:
+          snapshot.selectedRepos.length > 0 ? snapshot.selectedRepos : settings.selectedRepos,
+        customStackMap:
+          Object.keys(snapshot.customStackMap).length > 0
+            ? snapshot.customStackMap
+            : settings.customStackMap,
+        syncSecret,
+      };
+      saveSettings(nextSettings);
+      setSettings(nextSettings);
+      await saveCachedRepos(snapshot.repos);
+      if (snapshot.updatedAt) {
+        await saveCachedSyncMeta({
+          lastSyncedAt: snapshot.updatedAt,
+          rateLimitRemaining: syncStatus.rateLimitRemaining,
+          rateLimitTotal: syncStatus.rateLimitTotal,
+        });
+      }
+      setRepos(snapshot.repos);
+      setSyncStatus((prev) => ({
+        ...prev,
+        lastSyncedAt: snapshot.updatedAt ?? prev.lastSyncedAt,
+        error: null,
+      }));
+      return {
+        count: snapshot.repos.length,
+        selectedRepos: nextSettings.selectedRepos,
+      };
+    },
+    [settings, syncStatus.rateLimitRemaining, syncStatus.rateLimitTotal],
+  );
+
+  const handleCloudPush = useCallback(
+    async (syncSecret: string) => {
+      const result = await pushToCloud(syncSecret, {
+        repos,
+        selectedRepos: settings.selectedRepos,
+        customStackMap: settings.customStackMap,
+      });
+      const nextSettings: CockpitSettings = { ...settings, syncSecret };
+      saveSettings(nextSettings);
+      setSettings(nextSettings);
+      return { count: result.count };
+    },
+    [repos, settings],
   );
 
   const handleRefreshSingleRepo = useCallback(
@@ -419,6 +514,14 @@ export default function App() {
     filteredRepos,
     highlightedRepoFullName,
   ]);
+
+  if (isPortfolioRoute) {
+    return (
+      <Suspense fallback={null}>
+        <PortfolioView onBackToCockpit={() => navigateRoute('/')} />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="flex h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--text-main)]">
@@ -637,6 +740,9 @@ export default function App() {
             settings={settings}
             onClose={() => setSettingsOpen(false)}
             onSaveAndSync={handleSaveAndSync}
+            onCloudPull={handleCloudPull}
+            onCloudPush={handleCloudPush}
+            onOpenPortfolio={() => navigateRoute('/portfolio')}
             onResetAll={handleResetAll}
           />
         </Suspense>

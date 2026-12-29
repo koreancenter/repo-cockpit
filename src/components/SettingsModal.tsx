@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderCode,
@@ -29,6 +33,9 @@ interface SettingsModalProps {
   settings: CockpitSettings;
   onClose: () => void;
   onSaveAndSync: (nextSettings: CockpitSettings, rateLimit?: RateLimitInfo) => Promise<void>;
+  onCloudPull: (syncSecret: string) => Promise<{ count: number; selectedRepos: string[] }>;
+  onCloudPush: (syncSecret: string) => Promise<{ count: number }>;
+  onOpenPortfolio: () => void;
   onResetAll: () => Promise<void>;
 }
 
@@ -50,6 +57,9 @@ export function SettingsModal({
   settings,
   onClose,
   onSaveAndSync,
+  onCloudPull,
+  onCloudPush,
+  onOpenPortfolio,
   onResetAll,
 }: SettingsModalProps) {
   const [profiles, setProfiles] = useState<TokenProfile[]>(() => buildInitialProfiles(settings));
@@ -66,6 +76,10 @@ export function SettingsModal({
   const [customStackMap, setCustomStackMap] = useState<Record<string, string>>(
     settings.customStackMap ?? {},
   );
+  const [syncSecret, setSyncSecret] = useState(settings.syncSecret ?? '');
+  const [showSyncSecret, setShowSyncSecret] = useState(false);
+  const [autoCloudSync, setAutoCloudSync] = useState(Boolean(settings.autoCloudSync));
+  const [cloudBusy, setCloudBusy] = useState<'pull' | 'push' | null>(null);
 
   const [reposByProfile, setReposByProfile] = useState<Record<string, GitHubRepoSummary[]>>({});
   const [rateLimit, setRateLimit] = useState<RateLimitInfo | undefined>(undefined);
@@ -219,6 +233,43 @@ export function SettingsModal({
     .map((p) => ({ ...p, pat: p.pat.trim(), label: p.label.trim() || '토큰 프로필' }))
     .filter((p) => Boolean(p.pat));
 
+  const handleCloudPullClick = async () => {
+    if (!syncSecret.trim()) {
+      setError('클라우드 동기화 키(Sync Key)를 먼저 입력하세요.');
+      return;
+    }
+    setCloudBusy('pull');
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await onCloudPull(syncSecret.trim());
+      setSelectedRepos(result.selectedRepos);
+      setNotice(`Cloudflare D1에서 저장소 ${result.count}개 캐시와 Allowlist를 불러왔습니다.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '클라우드 불러오기에 실패했습니다.');
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const handleCloudPushClick = async () => {
+    if (!syncSecret.trim()) {
+      setError('클라우드 동기화 키(Sync Key)를 먼저 입력하세요.');
+      return;
+    }
+    setCloudBusy('push');
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await onCloudPush(syncSecret.trim());
+      setNotice(`현재 캐시된 저장소 ${result.count}개를 Cloudflare D1에 업로드했습니다.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '클라우드 업로드에 실패했습니다.');
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
   const handleSave = async () => {
     if (validProfiles.length === 0) {
       setError('GitHub PAT를 최소 1개 이상 입력하세요.');
@@ -240,6 +291,8 @@ export function SettingsModal({
           localRootPath: localRootPath.trim(),
           ideScheme,
           customStackMap,
+          syncSecret: syncSecret.trim(),
+          autoCloudSync,
         },
         rateLimit,
       );
@@ -640,6 +693,94 @@ export function SettingsModal({
                 />
               </div>
             </div>
+          </div>
+
+          {/* 클라우드 멀티 디바이스 동기화 & 공개 포트폴리오 (Cloudflare D1) */}
+          <div className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cloud className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.75} />
+                <span className="text-xs font-medium text-[var(--text-main)]">
+                  클라우드 동기화 · 공개 포트폴리오
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenPortfolio();
+                }}
+                className="flex items-center gap-1 text-[11.5px] text-[var(--text-muted)] transition-colors duration-150 hover:text-[var(--text-main)]"
+              >
+                <span>/portfolio 미리보기</span>
+                <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <input
+                  type={showSyncSecret ? 'text' : 'password'}
+                  aria-label="클라우드 동기화 키"
+                  value={syncSecret}
+                  onChange={(e) => setSyncSecret(e.target.value)}
+                  placeholder="SYNC_SECRET (Cloudflare Pages 시크릿)"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono-code h-8 w-full rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] pl-3 pr-8 text-xs text-[var(--text-main)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--border-luminous)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowSyncSecret((v) => !v)}
+                  aria-label={showSyncSecret ? '동기화 키 숨기기' : '동기화 키 보기'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]"
+                >
+                  {showSyncSecret ? (
+                    <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleCloudPullClick()}
+                disabled={cloudBusy !== null || !syncSecret.trim()}
+                className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)] disabled:opacity-40"
+              >
+                {cloudBusy === 'pull' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <CloudDownload className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
+                <span>불러오기</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCloudPushClick()}
+                disabled={cloudBusy !== null || !syncSecret.trim()}
+                className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)] disabled:opacity-40"
+              >
+                {cloudBusy === 'push' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <CloudUpload className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
+                <span>올리기</span>
+              </button>
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--text-muted)]">
+              <input
+                type="checkbox"
+                checked={autoCloudSync}
+                onChange={(e) => setAutoCloudSync(e.target.checked)}
+                className="accent-[var(--accent-focus)]"
+              />
+              <span>GitHub 동기화 완료 시 Cloudflare D1로 메타데이터 자동 업로드 (PAT 제외)</span>
+            </label>
           </div>
         </div>
 

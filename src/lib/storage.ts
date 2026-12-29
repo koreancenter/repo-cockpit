@@ -38,6 +38,8 @@ const DEFAULT_SETTINGS: CockpitSettings = {
   localRootPath: '',
   ideScheme: 'vscode',
   customStackMap: {},
+  syncSecret: '',
+  autoCloudSync: false,
 };
 
 const DEFAULT_UI_PREFS: UiPrefs = {
@@ -117,6 +119,8 @@ export function loadSettings(): CockpitSettings {
       localRootPath: typeof parsed.localRootPath === 'string' ? parsed.localRootPath : '',
       ideScheme: scheme,
       customStackMap: sanitizeCustomStackMap(parsed.customStackMap),
+      syncSecret: typeof parsed.syncSecret === 'string' ? parsed.syncSecret : '',
+      autoCloudSync: Boolean(parsed.autoCloudSync),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
