@@ -23,7 +23,7 @@ const FONT_ORIGINS = new Set([
 
 /** index.html에서 참조하는 /assets/* 경로 목록을 뽑는다. */
 function extractAssetPaths(html) {
-  const paths = new Set(['/favicon.svg']);
+  const paths = new Set(['/favicon.svg', '/manifest.webmanifest']);
   const pattern = /(?:src|href)="(\/assets\/[^"]+)"/g;
   let match;
   while ((match = pattern.exec(html)) !== null) {
@@ -159,7 +159,11 @@ self.addEventListener('fetch', (event) => {
       event.respondWith(handleNavigation(event));
       return;
     }
-    if (url.pathname.startsWith('/assets/') || url.pathname === '/favicon.svg') {
+    if (
+      url.pathname.startsWith('/assets/') ||
+      url.pathname === '/favicon.svg' ||
+      url.pathname === '/manifest.webmanifest'
+    ) {
       event.respondWith(handleAsset(request));
     }
     // 나머지 같은 출처 요청은 브라우저 기본 동작에 맡긴다.

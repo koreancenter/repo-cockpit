@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarRange,
   FolderGit2,
@@ -10,11 +10,28 @@ import {
   Table2,
   X,
 } from 'lucide-react';
-import { DocumentReaderDrawer } from './components/DocumentReaderDrawer';
 import { MasterTableView } from './components/MasterTableView';
-import { SettingsModal } from './components/SettingsModal';
-import { StageBoardView } from './components/StageBoardView';
-import { TimelineView } from './components/TimelineView';
+
+const DocumentReaderDrawer = lazy(() =>
+  import('./components/DocumentReaderDrawer').then((m) => ({
+    default: m.DocumentReaderDrawer,
+  })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({
+    default: m.SettingsModal,
+  })),
+);
+const StageBoardView = lazy(() =>
+  import('./components/StageBoardView').then((m) => ({
+    default: m.StageBoardView,
+  })),
+);
+const TimelineView = lazy(() =>
+  import('./components/TimelineView').then((m) => ({
+    default: m.TimelineView,
+  })),
+);
 import {
   clearAllCachedData,
   getAllCachedRepos,
@@ -355,7 +372,8 @@ export default function App() {
               strokeWidth={1.75}
             />
             <input
-              type="text"
+              type="search"
+              aria-label="저장소, 스택, 작업 검색"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="저장소, 스택, 작업 검색"
@@ -487,41 +505,51 @@ export default function App() {
           )}
 
           {viewMode === 'board' && (
-            <StageBoardView
-              repos={filteredRepos}
-              selectedRepoFullName={selectedRepoFullName}
-              onSelectRepo={(repo) => setSelectedRepoFullName(repo.fullName)}
-            />
+            <Suspense fallback={null}>
+              <StageBoardView
+                repos={filteredRepos}
+                selectedRepoFullName={selectedRepoFullName}
+                onSelectRepo={(repo) => setSelectedRepoFullName(repo.fullName)}
+              />
+            </Suspense>
           )}
 
           {viewMode === 'timeline' && (
-            <TimelineView
-              repos={filteredRepos}
-              selectedRepoFullName={selectedRepoFullName}
-              onSelectRepo={(repo) => setSelectedRepoFullName(repo.fullName)}
-            />
+            <Suspense fallback={null}>
+              <TimelineView
+                repos={filteredRepos}
+                selectedRepoFullName={selectedRepoFullName}
+                onSelectRepo={(repo) => setSelectedRepoFullName(repo.fullName)}
+              />
+            </Suspense>
           )}
         </main>
       )}
 
       {/* 설정 모달 */}
       {settingsOpen && (
-        <SettingsModal
-          open={settingsOpen}
-          settings={settings}
-          onClose={() => setSettingsOpen(false)}
-          onSaveAndSync={handleSaveAndSync}
-          onResetAll={handleResetAll}
-        />
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsOpen}
+            settings={settings}
+            onClose={() => setSettingsOpen(false)}
+            onSaveAndSync={handleSaveAndSync}
+            onResetAll={handleResetAll}
+          />
+        </Suspense>
       )}
 
       {/* 우측 슬라이드 통합 문서 리더 */}
-      <DocumentReaderDrawer
-        repo={selectedRepo}
-        isRefreshing={Boolean(selectedRepo && refreshingRepo === selectedRepo.fullName)}
-        onClose={() => setSelectedRepoFullName(null)}
-        onRefreshRepo={(repo) => void handleRefreshSingleRepo(repo)}
-      />
+      {selectedRepo && (
+        <Suspense fallback={null}>
+          <DocumentReaderDrawer
+            repo={selectedRepo}
+            isRefreshing={refreshingRepo === selectedRepo.fullName}
+            onClose={() => setSelectedRepoFullName(null)}
+            onRefreshRepo={(repo) => void handleRefreshSingleRepo(repo)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

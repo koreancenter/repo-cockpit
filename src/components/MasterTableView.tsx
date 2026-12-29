@@ -159,15 +159,15 @@ export function MasterTableView({
           <table className="w-full min-w-[1040px] border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-[var(--bg-surface)] text-[11.5px] font-medium text-[var(--text-muted)]">
               <tr className="border-b border-[var(--border-hairline)]">
-                <th className="py-2.5 pl-4 pr-3 font-medium">앱 이름</th>
-                <th className="px-3 py-2.5 font-medium">단계</th>
-                <th className="px-3 py-2.5 font-medium">우선순위</th>
-                <th className="px-3 py-2.5 font-medium">목표 시점</th>
-                <th className="px-3 py-2.5 font-medium">스택 &amp; 인프라</th>
-                <th className="px-3 py-2.5 font-medium">개발 툴</th>
-                <th className="px-3 py-2.5 text-right font-medium">최근 커밋</th>
-                <th className="px-3 py-2.5 font-medium">다음 작업</th>
-                <th className="py-2.5 pl-3 pr-4 text-right font-medium">링크</th>
+                <th scope="col" className="py-2.5 pl-4 pr-3 font-medium">앱 이름</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">단계</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">우선순위</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">목표 시점</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">스택 &amp; 인프라</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">개발 툴</th>
+                <th scope="col" className="px-3 py-2.5 text-right font-medium">최근 커밋</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">다음 작업</th>
+                <th scope="col" className="py-2.5 pl-3 pr-4 text-right font-medium">링크</th>
               </tr>
             </thead>
             <tbody>

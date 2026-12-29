@@ -1,0 +1,18 @@
+{
+  "name": "Repo Cockpit",
+  "short_name": "Repo Cockpit",
+  "description": "Local-First read-only dashboard for tracking multiple GitHub repositories, project stages, stacks, and Markdown docs in one view.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A0C10",
+  "theme_color": "#0A0C10",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
