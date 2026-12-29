@@ -67,10 +67,23 @@
 
 ---
 
-## Post-MVP 백로그 (2주 이상 실사용 후 검토)
-아래 항목은 실제 사용 중 불편이 명확히 검증될 때만 착수합니다.
+## Post-MVP 고도화 로드맵 (v1.1 ~ v2.0)
 
-- **메타데이터 규격 확장:** `SPEC.md` Frontmatter 외에 `project.meta.json` 보조 지원
-- **설정 백업/복원:** Allowlist와 커스텀 스택 매핑 규칙을 JSON으로 내보내기/가져오기 (토큰 제외)
-- **선택적 멀티 디바이스 동기화:** Cloudflare Workers + D1 기반 메타데이터 캐시 공유 및 일부 앱 외부 포트폴리오 공개 기능
-- **로컬 IDE 바로 열기:** `vscode://` 프로토콜 커스텀 링크 옵션 지원
+### Track A. 실사용 마찰 제거 (v1.1 · Zero-Backend 유지) — 완료
+- [x] **자체 메타데이터 최신화:** `docs/SPEC.md`의 `stage: "live"`, `deploy_url: "https://repo-cockpit.goguma.app"` 반영
+- [x] **메타데이터 규격 확장:** `project.meta.json` 보조 지원 (`project.meta.json` > `SPEC.md` Frontmatter > Fallback 우선순위)
+- [x] **설정 백업/복원:** Allowlist, 로컬 IDE 경로, 커스텀 스택 매핑 규칙을 JSON으로 내보내기/가져오기 (토큰 제외)
+- [x] **키보드 중심 워크플로:** `/` 검색 포커스, `1`/`2`/`3` 뷰 전환, `r` 전체 동기화, `j`/`k` + `Enter` 테이블 탐색 및 문서 열기
+- [x] **로컬 IDE 바로 열기:** `vscode://`, `cursor://`, `windsurf://` 프로토콜 및 로컬 루트 경로 설정 지원
+- [x] **Lighthouse & SEO 최적화:** Performance/Accessibility/Best Practices/SEO 100점 달성 (`robots.txt`, `sitemap.xml`, `manifest.webmanifest`, JSON-LD, 코드 스플리팅, 보안 헤더)
+
+### Track B. 정보 밀도 · 문서 리더 · 다중 저장소 확장 (v1.2 · Zero-Backend 유지)
+- [ ] **다중 계정 / 조직 PAT 지원:** 개인 계정과 조직 저장소를 함께 추적할 수 있도록 토큰 프로필 여러 개 등록
+- [ ] **비-Node 저장소 스택 자동 감지:** `pyproject.toml`, `Cargo.toml`, `go.mod`, `Dockerfile`, `wrangler.toml` 등 자동 매핑
+- [ ] **경량 GitHub 상태 신호:** 최근 GitHub Actions CI 상태(주얼 도트) 및 열린 PR/이슈 수 표시
+- [ ] **문서 리더 사용성 강화:** 코드 블록 원클릭 복사, 긴 문서 목차(TOC) 점프, `SPEC.md` Frontmatter 템플릿 복사 버튼
+
+### Track C. 멀티 디바이스 동기화 · 공개 포트폴리오 (v2.0 · 2주 이상 실사용 후 검토)
+- [ ] **선택적 멀티 디바이스 동기화:** Cloudflare Workers + D1 기반 메타데이터 캐시 및 Allowlist 공유
+- [ ] **GitHub Webhook 자동 갱신:** 푸시 시 서버 캐시 자동 업데이트
+- [ ] **읽기 전용 공개 포트폴리오 모드:** `public: true` 프로젝트만 선별해 외부 공유 페이지로 노출
