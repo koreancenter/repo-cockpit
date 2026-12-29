@@ -1,13 +1,13 @@
 # DEPLOY.md — Repo Cockpit 배포 및 Cloudflare D1 / Webhook 가이드
 
-## 1. 정적 앱 기본 배포 (Cloudflare Pages)
+## 1. 기본 배포 (Cloudflare Workers with Static Assets)
 
 - **Production branch:** `main`
 - **Build command:** `npm run build`
-- **Build output directory:** `dist`
+- **Deploy command:** `npx wrangler deploy` (Cloudflare Workers Git 연동 기본값)
 - **Node 버전:** `.nvmrc` (`22`) 자동 인식
 
-`functions/api/*` 디렉터리는 Cloudflare Pages Functions로 자동 배포되며, 같은 도메인(`https://repo-cockpit.goguma.app`)에서 CORS 없이 동작합니다.
+`wrangler.toml`의 `main = "worker/index.ts"`와 `[assets]` 설정으로 정적 파일(`dist/`)과 API(`/api/*`)가 같은 도메인(`https://repo-cockpit.goguma.app`)에서 CORS 없이 함께 배포됩니다.
 
 ---
 
@@ -25,18 +25,15 @@ npx wrangler d1 create repo-cockpit-db
 npx wrangler d1 migrations apply repo-cockpit-db --remote
 ```
 
-### 2.2 Cloudflare Pages 바인딩 및 시크릿 설정
+### 2.2 배포 후 시크릿 설정 (중요 순서)
 
-Cloudflare 대시보드 → **Workers & Pages** → `repo-cockpit` → **Settings**:
+> **주의:** 정적 자산만 배포된 Worker에는 대시보드에서 Bindings를 추가할 수 없습니다(`Bindings cannot be added to a Worker that only has static assets`).
+> 먼저 `worker/index.ts`와 `wrangler.toml`이 포함된 커밋을 **`git push origin main`**으로 배포하면:
+> 1. `wrangler.toml`의 `[[d1_databases]]` 설정이 **자동으로 `DB` 바인딩에 연결**됩니다.
+> 2. Worker 코드가 활성화되므로 대시보드 **Settings → Variables and Secrets**에서 아래 시크릿을 등록할 수 있습니다.
 
-1. **Bindings → Add → D1 database**
-   - Variable name: `DB`
-   - D1 database: `repo-cockpit-db`
-2. **Variables and Secrets → Add (Encrypted Secret)**
-   - `SYNC_SECRET`: 멀티 디바이스 동기화용 개인 패스프레이즈 (충분히 긴 무작위 문자열 권장)
-   - `GITHUB_WEBHOOK_SECRET`: GitHub Webhook HMAC-SHA256 검증용 시크릿 (Webhook 사용 시)
-
-설정 저장 후 최신 커밋을 재배포하면 `/api/sync`, `/api/portfolio`, `/api/webhook/github`가 즉시 활성화됩니다.
+- `SYNC_SECRET`: 멀티 디바이스 동기화용 개인 패스프레이즈 (충분히 긴 무작위 문자열 권장)
+- `GITHUB_WEBHOOK_SECRET`: GitHub Webhook HMAC-SHA256 검증용 시크릿 (Webhook 사용 시)
 
 ---
 
