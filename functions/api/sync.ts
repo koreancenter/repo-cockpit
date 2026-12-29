@@ -116,8 +116,7 @@ export async function onRequestPut(context: PagesContext): Promise<Response> {
       continue;
     }
     const isPrivate = repo.isPrivate ? 1 : 0;
-    // 비공개 저장소는 실수로 public: true가 있더라도 포트폴리오에 절대 노출되지 않도록 강제 차단
-    const isPublic = repo.isPublic && !repo.isPrivate ? 1 : 0;
+    const isPublic = repo.isPublic ? 1 : 0;
     const pushedAt = typeof repo.pushedAt === 'string' ? repo.pushedAt : nowIso;
 
     statements.push(

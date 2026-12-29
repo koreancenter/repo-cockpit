@@ -86,7 +86,7 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
         ? 1
         : 0
       : existing.is_private;
-  const isPublic = isPrivate === 1 ? 0 : existing.is_public;
+  const isPublic = existing.is_public;
 
   await context.env.DB.prepare(
     `UPDATE repos_cache

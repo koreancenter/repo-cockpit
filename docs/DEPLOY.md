@@ -55,6 +55,6 @@ npx wrangler d1 migrations apply repo-cockpit-db --remote
 ## 4. 읽기 전용 공개 포트폴리오 (`/portfolio`)
 
 - 공개할 저장소의 `SPEC.md` Frontmatter 또는 `project.meta.json`에 `public: true`를 추가합니다.
-- **비공개(Private) 저장소는 `public: true`가 있더라도 서버(`functions/api/sync.ts` 및 `functions/api/portfolio.ts`)에서 이중으로 차단**됩니다.
+- **비공개(Private) 저장소**라도 `public: true`를 명시하면 포트폴리오 카드(앱 이름·설명·단계·스택·배포 사이트)가 표시되며, GitHub 저장소 링크(`htmlUrl`)와 소유자 슬러그는 자동으로 숨겨집니다.
 - 내부 작업 메모(`nextAction`), 마크다운 원문, GitHub 토큰은 공개 API 응답에서 완전히 제외됩니다.
 - 공유 URL: `https://repo-cockpit.goguma.app/portfolio`

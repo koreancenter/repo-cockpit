@@ -18,9 +18,9 @@ interface RawCachedRepo {
 
 /**
  * GET /api/portfolio
- * Public read-only endpoint returning ONLY repositories explicitly marked `public: true`
- * and verified as non-private (`is_private = 0`).
- * Strips internal fields (`nextAction`, raw docs, tokens, ETag).
+ * Public read-only endpoint returning repositories explicitly marked `public: true`.
+ * For private repositories, GitHub repository URLs and owner slugs are stripped
+ * while keeping app metadata and deploy URLs visible.
  */
 export async function onRequestGet(context: PagesContext): Promise<Response> {
   if (!context.env.DB) {
@@ -32,17 +32,18 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   }
 
   const rows = await context.env.DB.prepare(
-    `SELECT payload_json FROM repos_cache
-     WHERE is_public = 1 AND is_private = 0
+    `SELECT payload_json, is_private FROM repos_cache
+     WHERE is_public = 1
      ORDER BY pushed_at DESC`,
-  ).all<{ payload_json: string }>();
+  ).all<{ payload_json: string; is_private: number }>();
 
   const items = [];
   for (const row of rows.results) {
     try {
       const r = JSON.parse(row.payload_json) as RawCachedRepo;
+      const isPrivate = row.is_private === 1;
       items.push({
-        fullName: r.fullName,
+        fullName: isPrivate ? r.name : r.fullName,
         name: r.name,
         title: r.title,
         description: r.description ?? '',
@@ -53,7 +54,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
         infra: Array.isArray(r.infra) ? r.infra : [],
         tools: Array.isArray(r.tools) ? r.tools : [],
         deployUrl: r.deployUrl ?? '',
-        htmlUrl: r.htmlUrl,
+        htmlUrl: isPrivate ? '' : r.htmlUrl,
         pushedAt: r.pushedAt,
       });
     } catch {

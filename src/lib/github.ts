@@ -246,7 +246,12 @@ export async function syncSingleRepo(
   const repoRes = await githubFetch(`/repos/${fullName}`, pat, existing?.etag);
   let latestRateLimit = repoRes.rateLimit;
 
-  if (repoRes.response.status === 304 && existing && existing.signals) {
+  if (
+    repoRes.response.status === 304 &&
+    existing &&
+    existing.signals &&
+    existing.isPublic !== undefined
+  ) {
     return {
       repo: { ...existing, tokenProfileId: tokenProfileId ?? existing.tokenProfileId, syncedAt: nowIso },
       rateLimit: latestRateLimit,
@@ -411,7 +416,7 @@ export async function syncSingleRepo(
     tools: resolvedMeta.tools,
     deployUrl: resolvedMeta.deployUrl,
     nextAction: resolvedMeta.nextAction,
-    isPublic: Boolean(resolvedMeta.isPublic && !repoData.private),
+    isPublic: Boolean(resolvedMeta.isPublic),
     signals,
     docs,
     metaSource,

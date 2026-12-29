@@ -71,7 +71,7 @@ export function PortfolioView({ onBackToCockpit }: PortfolioViewProps) {
             진행 중 · 운영 중인 공개 프로젝트
           </h1>
           <p className="mt-1.5 text-xs text-[var(--text-secondary)]">
-            비공개 저장소와 내부 메모는 제외되며, <span className="font-mono-code text-[var(--text-main)]">public: true</span>로 지정된 공개 프로젝트만 표시합니다.
+            <span className="font-mono-code text-[var(--text-main)]">public: true</span>로 지정된 프로젝트만 표시하며, 비공개 저장소는 소스 링크와 내부 메모 없이 앱 정보만 공개합니다.
           </p>
         </div>
 
@@ -158,15 +158,17 @@ export function PortfolioView({ onBackToCockpit }: PortfolioViewProps) {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <a
-                        href={item.htmlUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex h-7 items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-[11.5px] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)]"
-                      >
-                        <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
-                        <span>GitHub</span>
-                      </a>
+                      {item.htmlUrl && (
+                        <a
+                          href={item.htmlUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex h-7 items-center gap-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-[11.5px] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)]"
+                        >
+                          <ExternalLink className="h-3 w-3" strokeWidth={1.75} />
+                          <span>GitHub</span>
+                        </a>
+                      )}
                       {item.deployUrl && (
                         <a
                           href={item.deployUrl}
