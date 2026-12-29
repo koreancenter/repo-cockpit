@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarRange,
   FolderGit2,
@@ -88,7 +88,10 @@ export default function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedRepoFullName, setSelectedRepoFullName] = useState<string | null>(null);
+  const [highlightedRepoFullName, setHighlightedRepoFullName] = useState<string | null>(null);
   const [refreshingRepo, setRefreshingRepo] = useState<string | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({
     isSyncing: false,
@@ -155,6 +158,7 @@ export default function App() {
           targetSettings.pat,
           targetSettings.selectedRepos,
           existingMap,
+          targetSettings.customStackMap,
         );
 
         const nowIso = new Date().toISOString();
@@ -212,6 +216,7 @@ export default function App() {
           settings.pat,
           repo.fullName,
           repo,
+          settings.customStackMap,
         );
         await upsertCachedRepo(updated);
         const nowIso = new Date().toISOString();
@@ -242,7 +247,7 @@ export default function App() {
         setRefreshingRepo(null);
       }
     },
-    [settings.pat, syncStatus.rateLimitRemaining, syncStatus.rateLimitTotal],
+    [settings.pat, settings.customStackMap, syncStatus.rateLimitRemaining, syncStatus.rateLimitTotal],
   );
 
   const handleResetAll = useCallback(async () => {
@@ -327,6 +332,90 @@ export default function App() {
   const canSync = Boolean(settings.pat.trim()) && settings.selectedRepos.length > 0;
   const syncClock = formatSyncClock(syncStatus.lastSyncedAt);
 
+  // 전역 키보드 단축키 (/, 1/2/3, r, j/k, Enter)
+  useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target.isContentEditable
+      );
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (settingsOpen || selectedRepoFullName) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableTarget(e.target)) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (e.key === '1') {
+        setViewMode('table');
+        return;
+      }
+      if (e.key === '2') {
+        setViewMode('board');
+        return;
+      }
+      if (e.key === '3') {
+        setViewMode('timeline');
+        return;
+      }
+
+      if (e.key === 'r' || e.key === 'R') {
+        if (canSync && !syncStatus.isSyncing) {
+          void runFullSync(settings);
+        }
+        return;
+      }
+
+      if (viewMode === 'table' && filteredRepos.length > 0) {
+        if (e.key === 'j' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          const idx = filteredRepos.findIndex((r) => r.fullName === highlightedRepoFullName);
+          const nextIdx = idx < 0 ? 0 : Math.min(filteredRepos.length - 1, idx + 1);
+          setHighlightedRepoFullName(filteredRepos[nextIdx].fullName);
+          return;
+        }
+        if (e.key === 'k' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const idx = filteredRepos.findIndex((r) => r.fullName === highlightedRepoFullName);
+          const nextIdx = idx <= 0 ? 0 : idx - 1;
+          setHighlightedRepoFullName(filteredRepos[nextIdx].fullName);
+          return;
+        }
+        if (e.key === 'Enter' && highlightedRepoFullName) {
+          const target = filteredRepos.find((r) => r.fullName === highlightedRepoFullName);
+          if (target) {
+            e.preventDefault();
+            setSelectedRepoFullName(target.fullName);
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    settingsOpen,
+    selectedRepoFullName,
+    canSync,
+    syncStatus.isSyncing,
+    runFullSync,
+    settings,
+    viewMode,
+    filteredRepos,
+    highlightedRepoFullName,
+  ]);
+
   return (
     <div className="flex h-dvh flex-col bg-[var(--bg-canvas)] text-[var(--text-main)]">
       {/* 상단 헤더 바 (48px 고정) */}
@@ -372,13 +461,22 @@ export default function App() {
               strokeWidth={1.75}
             />
             <input
+              ref={searchInputRef}
               type="search"
               aria-label="저장소, 스택, 작업 검색"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="저장소, 스택, 작업 검색"
-              className="h-8 w-56 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-3 text-xs text-[var(--text-main)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--border-luminous)] focus:outline-none"
+              className="h-8 w-56 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-8 pr-7 text-xs text-[var(--text-main)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--border-luminous)] focus:outline-none"
             />
+            {!searchQuery && (
+              <kbd
+                aria-hidden="true"
+                className="font-mono-code pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border border-[var(--border-hairline)] px-1 text-[10px] text-[var(--text-tertiary)]"
+              >
+                /
+              </kbd>
+            )}
           </div>
 
           {/* 동기화 및 API 한도 상태 */}
@@ -490,6 +588,7 @@ export default function App() {
               repos={filteredRepos}
               allStacks={allStacks}
               selectedRepoFullName={selectedRepoFullName}
+              highlightedRepoFullName={highlightedRepoFullName}
               refreshingRepo={refreshingRepo}
               stageFilter={stageFilter}
               priorityFilter={priorityFilter}
@@ -545,6 +644,8 @@ export default function App() {
           <DocumentReaderDrawer
             repo={selectedRepo}
             isRefreshing={refreshingRepo === selectedRepo.fullName}
+            localRootPath={settings.localRootPath}
+            ideScheme={settings.ideScheme}
             onClose={() => setSelectedRepoFullName(null)}
             onRefreshRepo={(repo) => void handleRefreshSingleRepo(repo)}
           />

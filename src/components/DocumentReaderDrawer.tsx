@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import {
   ExternalLink,
   FileText,
+  FolderCode,
   Globe,
   Lock,
   Pencil,
@@ -17,19 +18,34 @@ import {
   PRIORITY_META,
   STAGE_META,
   type DocKey,
+  type IdeScheme,
   type RepoMeta,
 } from '../types/cockpit';
 
 interface DocumentReaderDrawerProps {
   repo: RepoMeta | null;
   isRefreshing: boolean;
+  localRootPath?: string;
+  ideScheme?: IdeScheme;
   onClose: () => void;
   onRefreshRepo: (repo: RepoMeta) => void;
+}
+
+function buildIdeUrl(
+  scheme: IdeScheme,
+  localRootPath: string,
+  repoName: string,
+): string {
+  const normalized = localRootPath.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  const prefix = normalized.startsWith('/') ? normalized : `/${normalized}`;
+  return `${scheme}://file${prefix}/${encodeURIComponent(repoName)}`;
 }
 
 export function DocumentReaderDrawer({
   repo,
   isRefreshing,
+  localRootPath,
+  ideScheme = 'vscode',
   onClose,
   onRefreshRepo,
 }: DocumentReaderDrawerProps) {
@@ -226,6 +242,16 @@ export function DocumentReaderDrawer({
                 >
                   <Globe className="h-3.5 w-3.5" strokeWidth={1.75} />
                   <span>배포 사이트</span>
+                </a>
+              )}
+              {localRootPath?.trim() && (
+                <a
+                  href={buildIdeUrl(ideScheme, localRootPath, repo.name)}
+                  title={`${localRootPath.replace(/\/+$/, '')}/${repo.name} 열기`}
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-xs text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)]"
+                >
+                  <FolderCode className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>IDE에서 열기</span>
                 </a>
               )}
               <button

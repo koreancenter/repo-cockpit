@@ -1,12 +1,12 @@
 ---
-title: "Repo Cockpit (가칭)"
-stage: "spec"
+title: "Repo Cockpit"
+stage: "live"
 priority: "P0"
 target_window: "2027-01"
-tools: ["VS Code", "GitHub Copilot"]
+tools: ["VS Code", "Antigravity"]
 infra: ["Cloudflare Pages", "GitHub REST API"]
-deploy_url: ""
-next_action: "DESIGN.md 작성 및 GitHub API 연동 프로토타입 구현"
+deploy_url: "https://repo-cockpit.goguma.app"
+next_action: "v1.1 실사용 고도화 (project.meta.json, 단축키, 설정 백업, IDE 링크)"
 ---
 
 # SPEC.md — 개인용 다중 앱 개발 조종석 (Repo Cockpit)

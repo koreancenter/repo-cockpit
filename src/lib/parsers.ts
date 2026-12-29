@@ -199,6 +199,98 @@ export function parseSpecFrontmatter(markdown?: string): {
   };
 }
 
+/**
+ * project.meta.json 파일을 안전하게 파싱합니다.
+ * snake_case(target_window)와 camelCase(targetWindow) 키를 모두 허용합니다.
+ */
+export function parseProjectMetaJson(jsonText?: string): Partial<ParsedSpecMeta> | null {
+  if (!jsonText) return null;
+  try {
+    const raw = JSON.parse(jsonText) as Record<string, unknown>;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+
+    const result: Partial<ParsedSpecMeta> = {};
+
+    if (typeof raw.title === 'string' && raw.title.trim()) {
+      result.title = raw.title.trim();
+    }
+    if (typeof raw.stage === 'string') {
+      const normalizedStage = raw.stage.trim().toLowerCase() as StageType;
+      if (VALID_STAGES.has(normalizedStage)) {
+        result.stage = normalizedStage;
+      }
+    }
+    if (typeof raw.priority === 'string') {
+      const normalizedPriority = raw.priority.trim().toUpperCase() as PriorityType;
+      if (VALID_PRIORITIES.has(normalizedPriority)) {
+        result.priority = normalizedPriority;
+      }
+    }
+    const rawWindow = raw.target_window ?? raw.targetWindow;
+    if (typeof rawWindow === 'string' && rawWindow.trim()) {
+      result.targetWindow = rawWindow.trim();
+    }
+    if (Array.isArray(raw.tools)) {
+      result.tools = raw.tools
+        .filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+        .map((v) => v.trim());
+    }
+    if (Array.isArray(raw.infra)) {
+      result.infra = raw.infra
+        .filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+        .map((v) => v.trim());
+    }
+    const rawDeploy = raw.deploy_url ?? raw.deployUrl;
+    if (typeof rawDeploy === 'string') {
+      result.deployUrl = rawDeploy.trim();
+    }
+    const rawNext = raw.next_action ?? raw.nextAction;
+    if (typeof rawNext === 'string') {
+      result.nextAction = rawNext.trim();
+    }
+
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * project.meta.json > SPEC.md Frontmatter > Fallback 순으로 메타데이터를 병합합니다.
+ */
+export function resolveRepoMetadata(
+  projectMetaJsonText?: string,
+  specMarkdown?: string,
+): { meta: ParsedSpecMeta; metaSource: 'project.meta.json' | 'SPEC.md' | 'fallback' } {
+  const { meta: specMeta } = parseSpecFrontmatter(specMarkdown);
+  const jsonMeta = parseProjectMetaJson(projectMetaJsonText);
+
+  const hasSpecFrontmatter = Boolean(
+    specMarkdown && /^---\n[\s\S]*?\n---(?:\n|$)/.test(specMarkdown.replace(/\r\n/g, '\n')),
+  );
+
+  if (jsonMeta && Object.keys(jsonMeta).length > 0) {
+    return {
+      meta: {
+        title: jsonMeta.title ?? specMeta.title,
+        stage: jsonMeta.stage ?? specMeta.stage,
+        priority: jsonMeta.priority ?? specMeta.priority,
+        targetWindow: jsonMeta.targetWindow ?? specMeta.targetWindow,
+        tools: jsonMeta.tools && jsonMeta.tools.length > 0 ? jsonMeta.tools : specMeta.tools,
+        infra: jsonMeta.infra && jsonMeta.infra.length > 0 ? jsonMeta.infra : specMeta.infra,
+        deployUrl: jsonMeta.deployUrl || specMeta.deployUrl,
+        nextAction: jsonMeta.nextAction || specMeta.nextAction,
+      },
+      metaSource: 'project.meta.json',
+    };
+  }
+
+  return {
+    meta: specMeta,
+    metaSource: hasSpecFrontmatter ? 'SPEC.md' : 'fallback',
+  };
+}
+
 const STACK_RULES: Array<{ match: (pkg: string) => boolean; tag: string }> = [
   { match: (p) => p === 'next', tag: 'Next.js' },
   { match: (p) => p === 'react' || p === 'react-dom', tag: 'React' },
@@ -229,8 +321,12 @@ const STACK_RULES: Array<{ match: (pkg: string) => boolean; tag: string }> = [
 
 /**
  * package.json의 dependencies / devDependencies에서 표준 기술 스택 태그를 자동 추출합니다.
+ * 사용자 커스텀 매핑(customStackMap)이 있으면 함께 적용합니다.
  */
-export function extractStackFromPackageJson(jsonText?: string): string[] {
+export function extractStackFromPackageJson(
+  jsonText?: string,
+  customStackMap?: Record<string, string>,
+): string[] {
   if (!jsonText) return [];
   try {
     const parsed = JSON.parse(jsonText) as {
@@ -245,6 +341,14 @@ export function extractStackFromPackageJson(jsonText?: string): string[] {
     for (const rule of STACK_RULES) {
       if (pkgNames.some((pkg) => rule.match(pkg))) {
         tags.add(rule.tag);
+      }
+    }
+    if (customStackMap) {
+      for (const pkg of pkgNames) {
+        const customTag = customStackMap[pkg];
+        if (customTag && customTag.trim()) {
+          tags.add(customTag.trim());
+        }
       }
     }
     return Array.from(tags);

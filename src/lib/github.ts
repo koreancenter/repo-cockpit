@@ -2,7 +2,7 @@ import type { CachedDoc, DocKey, GitHubRepoSummary, RepoMeta } from '../types/co
 import {
   decodeBase64Utf8,
   extractStackFromPackageJson,
-  parseSpecFrontmatter,
+  resolveRepoMetadata,
 } from './parsers';
 
 const GITHUB_API = 'https://api.github.com';
@@ -136,9 +136,11 @@ const TARGET_DOC_FILENAMES: Record<DocKey, string> = {
 
 function discoverTargetPaths(tree: GitHubTreeEntry[]): {
   packageJsonPath: string | null;
+  projectMetaPath: string | null;
   docPaths: Partial<Record<DocKey, string>>;
 } {
   let packageJsonPath: string | null = null;
+  let projectMetaPath: string | null = null;
   const docPaths: Partial<Record<DocKey, string>> = {};
 
   const blobs = tree.filter((entry) => entry.type === 'blob');
@@ -155,6 +157,12 @@ function discoverTargetPaths(tree: GitHubTreeEntry[]): {
 
     const fileName = isRoot ? lower : lower.slice('docs/'.length);
 
+    if (fileName === 'project.meta.json') {
+      if (!projectMetaPath || isRoot) {
+        projectMetaPath = entry.path;
+      }
+    }
+
     for (const key of Object.keys(TARGET_DOC_FILENAMES) as DocKey[]) {
       if (fileName === TARGET_DOC_FILENAMES[key]) {
         // 루트 경로를 /docs 경로보다 우선
@@ -165,7 +173,7 @@ function discoverTargetPaths(tree: GitHubTreeEntry[]): {
     }
   }
 
-  return { packageJsonPath, docPaths };
+  return { packageJsonPath, projectMetaPath, docPaths };
 }
 
 async function fetchFileContent(
@@ -198,6 +206,7 @@ export async function syncSingleRepo(
   pat: string,
   fullName: string,
   existing?: RepoMeta,
+  customStackMap?: Record<string, string>,
 ): Promise<{ repo: RepoMeta; rateLimit: RateLimitInfo }> {
   const nowIso = new Date().toISOString();
   const repoRes = await githubFetch(`/repos/${fullName}`, pat, existing?.etag);
@@ -248,19 +257,22 @@ export async function syncSingleRepo(
   }
 
   let packageJsonPath: string | null = null;
+  let projectMetaPath: string | null = null;
   let docPaths: Partial<Record<DocKey, string>> = {};
 
   if (treeRes.response.ok) {
     const treeJson = (await treeRes.response.json()) as { tree?: GitHubTreeEntry[] };
     const discovered = discoverTargetPaths(treeJson.tree ?? []);
     packageJsonPath = discovered.packageJsonPath;
+    projectMetaPath = discovered.projectMetaPath;
     docPaths = discovered.docPaths;
   }
 
-  // 발견된 파일들(package.json + 문서)을 병렬로 조회
+  // 발견된 파일들(package.json + project.meta.json + 문서)을 병렬로 조회
   const docEntries = Object.entries(docPaths) as Array<[DocKey, string]>;
-  const [pkgResult, ...docResults] = await Promise.all([
+  const [pkgResult, metaJsonResult, ...docResults] = await Promise.all([
     packageJsonPath ? fetchFileContent(pat, fullName, branch, packageJsonPath) : Promise.resolve(null),
+    projectMetaPath ? fetchFileContent(pat, fullName, branch, projectMetaPath) : Promise.resolve(null),
     ...docEntries.map(async ([key, path]) => {
       const res = await fetchFileContent(pat, fullName, branch, path);
       return { key, path, res };
@@ -269,6 +281,9 @@ export async function syncSingleRepo(
 
   if (pkgResult?.rateLimit.remaining !== null && pkgResult?.rateLimit) {
     latestRateLimit = pkgResult.rateLimit;
+  }
+  if (metaJsonResult?.rateLimit.remaining !== null && metaJsonResult?.rateLimit) {
+    latestRateLimit = metaJsonResult.rateLimit;
   }
 
   const docs: Partial<Record<DocKey, CachedDoc>> = {};
@@ -287,29 +302,33 @@ export async function syncSingleRepo(
     }
   }
 
-  const stack = extractStackFromPackageJson(pkgResult?.content);
-  const { meta: specMeta } = parseSpecFrontmatter(docs.SPEC?.content);
+  const stack = extractStackFromPackageJson(pkgResult?.content, customStackMap);
+  const { meta: resolvedMeta, metaSource } = resolveRepoMetadata(
+    metaJsonResult?.content,
+    docs.SPEC?.content,
+  );
 
   const repoMeta: RepoMeta = {
     id: repoData.id,
     fullName: repoData.full_name,
     name: repoData.name,
-    title: specMeta.title ?? repoData.name,
+    title: resolvedMeta.title ?? repoData.name,
     description: repoData.description ?? '',
     isPrivate: repoData.private,
     defaultBranch: branch,
     htmlUrl: repoData.html_url,
     pushedAt: lastCommitDate || repoData.pushed_at || nowIso,
     lastCommitMessage,
-    stage: specMeta.stage,
-    priority: specMeta.priority,
-    targetWindow: specMeta.targetWindow,
+    stage: resolvedMeta.stage,
+    priority: resolvedMeta.priority,
+    targetWindow: resolvedMeta.targetWindow,
     stack,
-    infra: specMeta.infra,
-    tools: specMeta.tools,
-    deployUrl: specMeta.deployUrl,
-    nextAction: specMeta.nextAction,
+    infra: resolvedMeta.infra,
+    tools: resolvedMeta.tools,
+    deployUrl: resolvedMeta.deployUrl,
+    nextAction: resolvedMeta.nextAction,
     docs,
+    metaSource,
     etag,
     syncedAt: nowIso,
   };
@@ -324,6 +343,7 @@ export async function syncSelectedRepos(
   pat: string,
   selectedRepos: string[],
   existingMap: Map<string, RepoMeta>,
+  customStackMap?: Record<string, string>,
 ): Promise<{
   repos: RepoMeta[];
   errors: string[];
@@ -345,6 +365,7 @@ export async function syncSelectedRepos(
           pat,
           fullName,
           existingMap.get(fullName),
+          customStackMap,
         );
         results.push(repo);
         if (rateLimit.remaining !== null) {

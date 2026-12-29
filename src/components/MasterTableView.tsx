@@ -14,6 +14,7 @@ interface MasterTableViewProps {
   repos: RepoMeta[];
   allStacks: string[];
   selectedRepoFullName: string | null;
+  highlightedRepoFullName: string | null;
   refreshingRepo: string | null;
   stageFilter: StageType | 'all';
   priorityFilter: PriorityType | 'all';
@@ -54,6 +55,7 @@ export function MasterTableView({
   repos,
   allStacks,
   selectedRepoFullName,
+  highlightedRepoFullName,
   refreshingRepo,
   stageFilter,
   priorityFilter,
@@ -176,6 +178,7 @@ export function MasterTableView({
                 const priorityInfo = PRIORITY_META[repo.priority];
                 const relTime = formatRelativeTime(repo.pushedAt);
                 const isSelected = selectedRepoFullName === repo.fullName;
+                const isHighlighted = highlightedRepoFullName === repo.fullName;
                 const combinedStack = Array.from(new Set([...repo.stack, ...repo.infra]));
                 const isRefreshing = refreshingRepo === repo.fullName;
 
@@ -184,7 +187,11 @@ export function MasterTableView({
                     key={repo.fullName}
                     onClick={() => onSelectRepo(repo)}
                     className={`h-12 cursor-pointer border-b border-[var(--border-hairline)] transition-colors duration-150 ${
-                      isSelected ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]'
+                      isSelected
+                        ? 'bg-[var(--bg-active)]'
+                        : isHighlighted
+                          ? 'bg-[var(--bg-hover)] outline-1 -outline-offset-1 outline-[var(--border-luminous)]'
+                          : 'hover:bg-[var(--bg-hover)]'
                     }`}
                   >
                     {/* 앱 이름 */}

@@ -47,6 +47,7 @@ export interface RepoMeta {
 
   // 문서 및 캐시 제어
   docs: Partial<Record<DocKey, CachedDoc>>;
+  metaSource?: 'project.meta.json' | 'SPEC.md' | 'fallback';
   etag?: string;
   syncedAt: string;
 }
@@ -59,9 +60,14 @@ export interface SyncStatus {
   error: string | null;
 }
 
+export type IdeScheme = 'vscode' | 'cursor' | 'windsurf';
+
 export interface CockpitSettings {
   pat: string;
   selectedRepos: string[]; // Allowlist ("owner/repo" 배열)
+  localRootPath?: string;  // 로컬 개발 루트 경로 (예: /home/user/Developer)
+  ideScheme?: IdeScheme;   // IDE URI 스킴 (기본: vscode)
+  customStackMap?: Record<string, string>; // package.json 의존성 -> 표시 태그 커스텀 매핑
 }
 
 export interface GitHubRepoSummary {

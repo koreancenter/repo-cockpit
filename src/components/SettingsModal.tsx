@@ -1,18 +1,22 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Download,
   Eye,
   EyeOff,
+  FolderCode,
   KeyRound,
   Loader2,
   Lock,
   Search,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { fetchUserRepos, type RateLimitInfo } from '../lib/github';
 import { formatRelativeTime } from '../lib/parsers';
-import type { CockpitSettings, GitHubRepoSummary } from '../types/cockpit';
+import { buildSettingsBackupJson, parseSettingsBackupJson } from '../lib/storage';
+import type { CockpitSettings, GitHubRepoSummary, IdeScheme } from '../types/cockpit';
 
 interface SettingsModalProps {
   open: boolean;
@@ -32,6 +36,12 @@ export function SettingsModal({
   const [pat, setPat] = useState(settings.pat);
   const [showPat, setShowPat] = useState(false);
   const [selectedRepos, setSelectedRepos] = useState<string[]>(settings.selectedRepos);
+  const [localRootPath, setLocalRootPath] = useState(settings.localRootPath ?? '');
+  const [ideScheme, setIdeScheme] = useState<IdeScheme>(settings.ideScheme ?? 'vscode');
+  const [customStackMap, setCustomStackMap] = useState<Record<string, string>>(
+    settings.customStackMap ?? {},
+  );
+
   const [availableRepos, setAvailableRepos] = useState<GitHubRepoSummary[]>([]);
   const [accountLogin, setAccountLogin] = useState<string | null>(null);
   const [rateLimit, setRateLimit] = useState<RateLimitInfo | undefined>(undefined);
@@ -41,6 +51,9 @@ export function SettingsModal({
   const [saving, setSaving] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -72,6 +85,7 @@ export function SettingsModal({
     }
     setLoadingRepos(true);
     setError(null);
+    setNotice(null);
     try {
       const result = await fetchUserRepos(pat.trim());
       setAvailableRepos(result.repos);
@@ -92,6 +106,46 @@ export function SettingsModal({
     );
   };
 
+  const handleExportBackup = () => {
+    const json = buildSettingsBackupJson({
+      pat: '',
+      selectedRepos,
+      localRootPath: localRootPath.trim(),
+      ideScheme,
+      customStackMap,
+    });
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'repo-cockpit-settings.json';
+    link.click();
+    URL.revokeObjectURL(url);
+    setError(null);
+    setNotice('설정을 JSON으로 내보냈습니다. (GitHub 토큰은 제외됨)');
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const restored = parseSettingsBackupJson(text);
+      setSelectedRepos(restored.selectedRepos);
+      setLocalRootPath(restored.localRootPath ?? '');
+      setIdeScheme(restored.ideScheme ?? 'vscode');
+      setCustomStackMap(restored.customStackMap ?? {});
+      setError(null);
+      setNotice(
+        `백업에서 저장소 ${restored.selectedRepos.length}개 설정을 불러왔습니다. 저장 및 동기화를 눌러 적용하세요.`,
+      );
+    } catch (err) {
+      setNotice(null);
+      setError(err instanceof Error ? err.message : '백업 파일을 읽지 못했습니다.');
+    }
+  };
+
   const handleSave = async () => {
     if (!pat.trim()) {
       setError('GitHub PAT를 입력하세요.');
@@ -104,7 +158,16 @@ export function SettingsModal({
     setSaving(true);
     setError(null);
     try {
-      await onSaveAndSync({ pat: pat.trim(), selectedRepos }, rateLimit);
+      await onSaveAndSync(
+        {
+          pat: pat.trim(),
+          selectedRepos,
+          localRootPath: localRootPath.trim(),
+          ideScheme,
+          customStackMap,
+        },
+        rateLimit,
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : '동기화 중 오류가 발생했습니다.');
@@ -121,6 +184,9 @@ export function SettingsModal({
     await onResetAll();
     setPat('');
     setSelectedRepos([]);
+    setLocalRootPath('');
+    setIdeScheme('vscode');
+    setCustomStackMap({});
     setAvailableRepos([]);
     setAccountLogin(null);
     setConfirmReset(false);
@@ -212,8 +278,20 @@ export function SettingsModal({
           </div>
 
           {error && (
-            <div className="rc-jewel-rose rc-jewel-inlay rounded-r-md bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-main)]">
+            <div
+              role="alert"
+              className="rc-jewel-rose rc-jewel-inlay rounded-r-md bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-main)]"
+            >
               {error}
+            </div>
+          )}
+
+          {notice && (
+            <div
+              role="status"
+              className="rc-jewel-emerald rc-jewel-inlay rounded-r-md bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-secondary)]"
+            >
+              {notice}
             </div>
           )}
 
@@ -253,7 +331,8 @@ export function SettingsModal({
                     strokeWidth={1.75}
                   />
                   <input
-                    type="text"
+                    type="search"
+                    aria-label="저장소 이름 또는 설명으로 필터"
                     value={repoFilter}
                     onChange={(e) => setRepoFilter(e.target.value)}
                     placeholder="저장소 이름 또는 설명으로 필터"
@@ -261,7 +340,7 @@ export function SettingsModal({
                   />
                 </div>
 
-                <div className="mt-2.5 max-h-64 divide-y divide-[var(--border-hairline)] overflow-y-auto rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+                <div className="mt-2.5 max-h-56 divide-y divide-[var(--border-hairline)] overflow-y-auto rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
                   {filteredRepos.length === 0 ? (
                     <div className="px-3 py-6 text-center text-xs text-[var(--text-tertiary)]">
                       조건에 맞는 저장소가 없습니다.
@@ -350,6 +429,70 @@ export function SettingsModal({
                 토큰을 입력하고 <strong className="font-medium text-[var(--text-secondary)]">저장소 불러오기</strong>를 누르면 추적할 저장소를 선택할 수 있습니다.
               </div>
             )}
+          </div>
+
+          {/* 로컬 IDE 바로 열기 & 설정 백업 */}
+          <div className="border-t border-[var(--border-hairline)] pt-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <FolderCode className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.75} />
+              <span className="text-xs font-medium text-[var(--text-main)]">
+                로컬 IDE 바로 열기 · 설정 백업
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="IDE 선택"
+                value={ideScheme}
+                onChange={(e) => setIdeScheme(e.target.value as IdeScheme)}
+                className="h-8 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] focus:border-[var(--border-luminous)] focus:outline-none"
+              >
+                <option value="vscode">VS Code</option>
+                <option value="cursor">Cursor</option>
+                <option value="windsurf">Windsurf</option>
+              </select>
+
+              <input
+                type="text"
+                aria-label="로컬 개발 루트 경로"
+                value={localRootPath}
+                onChange={(e) => setLocalRootPath(e.target.value)}
+                placeholder="로컬 루트 경로 예: /home/user/Developer"
+                spellCheck={false}
+                className="font-mono-code h-8 min-w-[240px] flex-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-main)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--border-luminous)] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-[11.5px] text-[var(--text-tertiary)]">
+                문서 리더에서 로컬 폴더를 바로 엽니다. 백업 파일에는 토큰이 포함되지 않습니다.
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleExportBackup}
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)]"
+                >
+                  <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>설정 내보내기</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => importInputRef.current?.click()}
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-xs text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-luminous)] hover:text-[var(--text-main)]"
+                >
+                  <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>설정 가져오기</span>
+                </button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={(e) => void handleImportFile(e)}
+                  className="hidden"
+                />
+              </div>
+            </div>
           </div>
         </div>
 

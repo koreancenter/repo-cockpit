@@ -1,7 +1,16 @@
-import type { CockpitSettings, PriorityType, SortKey, StageType, ViewMode } from '../types/cockpit';
+import type {
+  CockpitSettings,
+  IdeScheme,
+  PriorityType,
+  SortKey,
+  StageType,
+  ViewMode,
+} from '../types/cockpit';
 
 const SETTINGS_KEY = 'repo-cockpit:settings:v1';
 const UI_PREFS_KEY = 'repo-cockpit:ui-prefs:v1';
+
+const VALID_IDE_SCHEMES = new Set<IdeScheme>(['vscode', 'cursor', 'windsurf']);
 
 export interface UiPrefs {
   viewMode: ViewMode;
@@ -11,9 +20,21 @@ export interface UiPrefs {
   sortBy: SortKey;
 }
 
+export interface SettingsBackupPayload {
+  version: 1;
+  exportedAt: string;
+  selectedRepos: string[];
+  localRootPath?: string;
+  ideScheme?: IdeScheme;
+  customStackMap?: Record<string, string>;
+}
+
 const DEFAULT_SETTINGS: CockpitSettings = {
   pat: '',
   selectedRepos: [],
+  localRootPath: '',
+  ideScheme: 'vscode',
+  customStackMap: {},
 };
 
 const DEFAULT_UI_PREFS: UiPrefs = {
@@ -24,16 +45,34 @@ const DEFAULT_UI_PREFS: UiPrefs = {
   sortBy: 'priority',
 };
 
+function sanitizeCustomStackMap(input: unknown): Record<string, string> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(input as Record<string, unknown>)) {
+    if (typeof key === 'string' && typeof val === 'string' && key.trim() && val.trim()) {
+      out[key.trim()] = val.trim();
+    }
+  }
+  return out;
+}
+
 export function loadSettings(): CockpitSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<CockpitSettings>;
+    const scheme =
+      typeof parsed.ideScheme === 'string' && VALID_IDE_SCHEMES.has(parsed.ideScheme as IdeScheme)
+        ? (parsed.ideScheme as IdeScheme)
+        : 'vscode';
     return {
       pat: typeof parsed.pat === 'string' ? parsed.pat : '',
       selectedRepos: Array.isArray(parsed.selectedRepos)
         ? parsed.selectedRepos.filter((r): r is string => typeof r === 'string')
         : [],
+      localRootPath: typeof parsed.localRootPath === 'string' ? parsed.localRootPath : '',
+      ideScheme: scheme,
+      customStackMap: sanitizeCustomStackMap(parsed.customStackMap),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -47,6 +86,64 @@ export function saveSettings(settings: CockpitSettings): void {
 export function clearStoredSettings(): void {
   localStorage.removeItem(SETTINGS_KEY);
   localStorage.removeItem(UI_PREFS_KEY);
+}
+
+/**
+ * 보안상 GitHub PAT를 제외한 설정(Allowlist, 로컬 IDE 경로, 커스텀 스택 매핑)만 JSON으로 내보냅니다.
+ */
+export function buildSettingsBackupJson(settings: CockpitSettings): string {
+  const payload: SettingsBackupPayload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    selectedRepos: settings.selectedRepos,
+    localRootPath: settings.localRootPath?.trim() || '',
+    ideScheme: settings.ideScheme ?? 'vscode',
+    customStackMap: sanitizeCustomStackMap(settings.customStackMap),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * 백업 JSON 파일을 검증하고 안전하게 파싱합니다. (PAT는 절대 가져오지 않음)
+ */
+export function parseSettingsBackupJson(
+  jsonText: string,
+): Omit<CockpitSettings, 'pat'> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error('올바른 JSON 파일이 아닙니다.');
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('설정 백업 형식이 올바르지 않습니다.');
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (!Array.isArray(record.selectedRepos)) {
+    throw new Error('백업 파일에 selectedRepos 목록이 없습니다.');
+  }
+
+  const selectedRepos = Array.from(
+    new Set(
+      record.selectedRepos
+        .filter((r): r is string => typeof r === 'string' && r.includes('/'))
+        .map((r) => r.trim()),
+    ),
+  );
+
+  const ideScheme =
+    typeof record.ideScheme === 'string' && VALID_IDE_SCHEMES.has(record.ideScheme as IdeScheme)
+      ? (record.ideScheme as IdeScheme)
+      : 'vscode';
+
+  return {
+    selectedRepos,
+    localRootPath: typeof record.localRootPath === 'string' ? record.localRootPath.trim() : '',
+    ideScheme,
+    customStackMap: sanitizeCustomStackMap(record.customStackMap),
+  };
 }
 
 export function loadUiPrefs(): UiPrefs {
