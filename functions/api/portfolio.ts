@@ -65,6 +65,6 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   return jsonResponse(
     { items, configured: true },
     200,
-    { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=300' },
+    { 'Cache-Control': 'no-cache' },
   );
 }

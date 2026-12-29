@@ -10,6 +10,7 @@ import {
   decodeBase64Utf8,
   extractStackFromPackageJson,
   extractStackFromTree,
+  parseSpecFrontmatter,
   resolveRepoMetadata,
 } from './parsers';
 
@@ -252,8 +253,17 @@ export async function syncSingleRepo(
     existing.signals &&
     existing.isPublic !== undefined
   ) {
+    const reparsedPublic =
+      existing.metaSource === 'SPEC.md' && existing.docs.SPEC?.content
+        ? Boolean(parseSpecFrontmatter(existing.docs.SPEC.content).meta.isPublic)
+        : existing.isPublic;
     return {
-      repo: { ...existing, tokenProfileId: tokenProfileId ?? existing.tokenProfileId, syncedAt: nowIso },
+      repo: {
+        ...existing,
+        isPublic: reparsedPublic,
+        tokenProfileId: tokenProfileId ?? existing.tokenProfileId,
+        syncedAt: nowIso,
+      },
       rateLimit: latestRateLimit,
     };
   }
