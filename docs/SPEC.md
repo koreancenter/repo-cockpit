@@ -70,7 +70,7 @@ next_action: "다음 실행 작업 1줄"  # 현재 막힌 지점 또는 다음 �
 
 * SPEC.md (기능 명세)
 * DESIGN.md (UI/UX 및 아키텍처 설계)
-ROADMAP.md (공정 및 마일스톤)
+* ROADMAP.md (공정 및 마일스톤)
 * DEPLOY.md (배포 절차 및 환경 변수 가이드)
 * README.md (기본 개요)
 
