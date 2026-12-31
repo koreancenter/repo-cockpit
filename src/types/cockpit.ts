@@ -21,6 +21,12 @@ export interface CachedDoc {
   editUrl: string;       // GitHub 웹 편집 직링크
 }
 
+export interface DevNote {
+  fullName: string;      // "owner/repo"
+  content: string;       // GitHub과 연동되지 않는 로컬 전용 마크다운 메모
+  updatedAt: string;     // ISO timestamp
+}
+
 export type CiStatusType = 'success' | 'failure' | 'in_progress' | 'neutral' | 'none';
 
 export interface RepoSignals {

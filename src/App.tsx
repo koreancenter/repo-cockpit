@@ -47,9 +47,11 @@ function isPortfolioPath(): boolean {
 import {
   clearAllCachedData,
   getAllCachedRepos,
+  getAllDevNotes,
   getCachedSyncMeta,
   saveCachedRepos,
   saveCachedSyncMeta,
+  saveDevNote,
   upsertCachedRepo,
 } from './lib/db';
 import { pullFromCloud, pushToCloud } from './lib/cloudSync';
@@ -71,6 +73,7 @@ import {
 import {
   PRIORITY_ORDER,
   type CockpitSettings,
+  type DevNote,
   type PriorityType,
   type RepoMeta,
   type SortKey,
@@ -91,6 +94,7 @@ export default function App() {
   const [isPortfolioRoute, setIsPortfolioRoute] = useState<boolean>(() => isPortfolioPath());
   const [settings, setSettings] = useState<CockpitSettings>(() => loadSettings());
   const [repos, setRepos] = useState<RepoMeta[]>([]);
+  const [devNotes, setDevNotes] = useState<Record<string, DevNote>>({});
   const [cacheLoaded, setCacheLoaded] = useState(false);
 
   const [viewMode, setViewMode] = useState<ViewMode>(initialPrefs.viewMode);
@@ -132,10 +136,11 @@ export default function App() {
   // 앱 실행 시 네트워크를 기다리지 않고 IndexedDB 캐시 즉시 로드
   useEffect(() => {
     let active = true;
-    Promise.all([getAllCachedRepos(), getCachedSyncMeta()])
-      .then(([cachedRepos, cachedMeta]) => {
+    Promise.all([getAllCachedRepos(), getCachedSyncMeta(), getAllDevNotes()])
+      .then(([cachedRepos, cachedMeta, cachedNotes]) => {
         if (!active) return;
         setRepos(cachedRepos);
+        setDevNotes(cachedNotes);
         setSyncStatus((prev) => ({
           ...prev,
           lastSyncedAt: cachedMeta.lastSyncedAt,
@@ -349,11 +354,29 @@ export default function App() {
     [settings, syncStatus.rateLimitRemaining, syncStatus.rateLimitTotal],
   );
 
+  const handleSaveDevNote = useCallback((fullName: string, content: string) => {
+    const note: DevNote = {
+      fullName,
+      content,
+      updatedAt: new Date().toISOString(),
+    };
+    setDevNotes((prev) => {
+      if (content.trim() === '') {
+        const next = { ...prev };
+        delete next[fullName];
+        return next;
+      }
+      return { ...prev, [fullName]: note };
+    });
+    void saveDevNote(note);
+  }, []);
+
   const handleResetAll = useCallback(async () => {
     clearStoredSettings();
     await clearAllCachedData();
     setSettings({ pat: '', selectedRepos: [] });
     setRepos([]);
+    setDevNotes({});
     setSelectedRepoFullName(null);
     setStageFilter('all');
     setPriorityFilter('all');
@@ -753,11 +776,13 @@ export default function App() {
         <Suspense fallback={null}>
           <DocumentReaderDrawer
             repo={selectedRepo}
+            devNote={devNotes[selectedRepo.fullName]}
             isRefreshing={refreshingRepo === selectedRepo.fullName}
             localRootPath={settings.localRootPath}
             ideScheme={settings.ideScheme}
             onClose={() => setSelectedRepoFullName(null)}
             onRefreshRepo={(repo) => void handleRefreshSingleRepo(repo)}
+            onSaveDevNote={handleSaveDevNote}
           />
         </Suspense>
       )}

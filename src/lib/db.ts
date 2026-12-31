@@ -1,9 +1,10 @@
-import type { RepoMeta } from '../types/cockpit';
+import type { DevNote, RepoMeta } from '../types/cockpit';
 
 const DB_NAME = 'repo-cockpit-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const REPOS_STORE = 'repos';
 const META_STORE = 'meta';
+const DEV_NOTES_STORE = 'devNotes';
 
 export interface CachedSyncMeta {
   lastSyncedAt: string | null;
@@ -21,6 +22,9 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(META_STORE)) {
         db.createObjectStore(META_STORE);
+      }
+      if (!db.objectStoreNames.contains(DEV_NOTES_STORE)) {
+        db.createObjectStore(DEV_NOTES_STORE, { keyPath: 'fullName' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -91,12 +95,45 @@ export async function saveCachedSyncMeta(meta: CachedSyncMeta): Promise<void> {
   });
 }
 
+export async function getAllDevNotes(): Promise<Record<string, DevNote>> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DEV_NOTES_STORE, 'readonly');
+    const req = tx.objectStore(DEV_NOTES_STORE).getAll();
+    req.onsuccess = () => {
+      const map: Record<string, DevNote> = {};
+      for (const note of (req.result as DevNote[]) ?? []) {
+        if (note && typeof note.fullName === 'string') {
+          map[note.fullName] = note;
+        }
+      }
+      resolve(map);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveDevNote(note: DevNote): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(DEV_NOTES_STORE, 'readwrite');
+    if (note.content.trim() === '') {
+      tx.objectStore(DEV_NOTES_STORE).delete(note.fullName);
+    } else {
+      tx.objectStore(DEV_NOTES_STORE).put(note);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function clearAllCachedData(): Promise<void> {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction([REPOS_STORE, META_STORE], 'readwrite');
+    const tx = db.transaction([REPOS_STORE, META_STORE, DEV_NOTES_STORE], 'readwrite');
     tx.objectStore(REPOS_STORE).clear();
     tx.objectStore(META_STORE).clear();
+    tx.objectStore(DEV_NOTES_STORE).clear();
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
